@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, expect, test } from 'vitest'
 import { loadModel, saveModel } from '../../src/model/io.js'
-import { submit } from '../../src/review/store.js'
+import { decide, submit } from '../../src/review/store.js'
 
 const REPO = path.resolve(__dirname, '../..')
 const CLI = path.join(REPO, 'src/cli/index.ts')
@@ -28,8 +28,7 @@ async function modelFolder(): Promise<string> {
   const r = await loadModel(EX)
   if (!r.ok) throw new Error('fixture')
   await saveModel(f, r.model)
-  await fs.mkdir(path.join(f, 'attachments'))
-  await fs.writeFile(path.join(f, 'attachments/get-stage.json'), '{}')
+  await fs.cp(path.join(EX, 'attachments'), path.join(f, 'attachments'), { recursive: true })
   return f
 }
 
@@ -42,6 +41,7 @@ test('new creates folders, collision suffix, slugifies', async () => {
   const c = await run(dir, 'new', 'Orders API!!', '--date', '2026-11-30')
   expect(path.basename(c.stdout.trim())).toBe('2026-11-30-orders-api')
   expect((await run(dir, 'new', 'x', '--date', 'nope')).code).toBe(1)
+  expect((await run(dir, 'new', 'x', '--date', '2026-02-31')).code).toBe(1)
 }, 30000)
 
 test('init writes config once and gitignores local file once', async () => {
@@ -66,6 +66,10 @@ test('validate: warnings exit 0, errors exit 1', async () => {
   const bad = await run(dir, 'validate', f)
   expect(bad.code).toBe(1)
   expect(bad.stdout).toMatch(/^error /m)
+}, 30000)
+
+test('example validates cleanly (exit 0)', async () => {
+  expect((await run(dir, 'validate', EX)).code).toBe(0)
 }, 30000)
 
 test('render writes README.md and diagram.svg; refuses on errors', async () => {
@@ -95,4 +99,36 @@ test('await-review times out, then returns the pending round repeatedly', async 
     expect(out.comments).toHaveLength(1)
     expect(out.previousDecisions).toBeUndefined()
   }
+}, 60000)
+
+test('render ignores a malformed pending proposal; validate reports it', async () => {
+  const f = await modelFolder()
+  await submit(f, { type: 'comments', comments: [], triage: [] })
+  await fs.writeFile(path.join(f, 'review/round-01/proposal.yaml'), 'round: [not valid\n  - : :')
+  expect((await run(dir, 'render', f)).code).toBe(0)
+  expect((await run(dir, 'validate', f)).code).toBe(1)
+}, 30000)
+
+test('await-review includes previousDecisions of the prior round', async () => {
+  const f = await modelFolder()
+  await submit(f, { type: 'comments', comments: [], triage: [] })
+  await fs.writeFile(
+    path.join(f, 'review/round-01/proposal.yaml'),
+    `round: 1
+items:
+  - id: i1
+    kind: change
+    reason: r
+    ops:
+      - { op: update, entity: element, id: orders-fn, set: { boundary: vpc } }
+`,
+  )
+  expect(await decide(f, 1, [{ item: 'i1', decision: 'accept' }])).toEqual({ ok: true })
+  expect((await submit(f, { type: 'comments', comments: [], triage: [] })).ok).toBe(true)
+  const r = await run(dir, 'await-review', f, '--timeout', '5')
+  expect(r.code).toBe(0)
+  const out = JSON.parse(r.stdout)
+  const d = JSON.parse(await fs.readFile(path.join(f, 'review/round-01/decisions.json'), 'utf8'))
+  expect(out.round).toBe(2)
+  expect(out.previousDecisions).toEqual(d.decisions)
 }, 60000)

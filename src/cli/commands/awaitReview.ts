@@ -22,8 +22,7 @@ export function register(program: Command): void {
         if (pending) {
           const { submission } = pending
           const previous = (await listRounds(folder)).find(r => r.round === pending.round - 1)
-          console.log(
-            JSON.stringify({
+          const line = JSON.stringify({
               status: 'submitted',
               round: pending.round,
               stage: submission.stage,
@@ -32,13 +31,13 @@ export function register(program: Command): void {
               comments: submission.comments,
               triage: submission.triage,
               ...(previous?.decisions ? { previousDecisions: previous.decisions.decisions } : {}),
-            }),
-          )
-          process.exit(0)
+          })
+          process.stdout.write(`${line}\n`, () => process.exit(0))
+          return
         }
         if (Date.now() >= deadline) {
-          console.log(JSON.stringify({ status: 'timeout' }))
-          process.exit(2)
+          process.stdout.write('{"status":"timeout"}\n', () => process.exit(2))
+          return
         }
         await new Promise(r => setTimeout(r, POLL_MS))
       }

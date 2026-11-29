@@ -1,0 +1,11 @@
+{
+  "stageName": "prod",
+  "deploymentId": "d4f1ab",
+  "cacheClusterEnabled": false,
+  "tracingEnabled": false,
+  "methodSettings": {
+    "*/*": { "metricsEnabled": true, "loggingLevel": "ERROR", "throttlingBurstLimit": 5000, "throttlingRateLimit": 10000.0 }
+  },
+  "createdDate": "2026-09-14T08:12:44+00:00",
+  "lastUpdatedDate": "2026-11-02T13:40:09+00:00"
+}

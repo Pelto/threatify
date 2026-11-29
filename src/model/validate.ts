@@ -6,13 +6,14 @@ import { checkIntegrity } from './integrity.js'
 import { loadModel } from './io.js'
 import type { Issue } from './issues.js'
 
-export async function validateFolder(folder: string): Promise<Issue[]> {
+export async function validateFolder(folder: string, opts: { includeProposal?: boolean } = {}): Promise<Issue[]> {
   const loaded = await loadModel(folder)
   if (!loaded.ok) return loaded.issues
   const { model } = loaded
   const root = await findModelsRoot(folder)
   const issues = [...checkIntegrity(model), ...(await checkEvidence(model, folder, root, await loadConfig(root)))]
 
+  if (opts.includeProposal === false) return issues
   const latest = (await listRounds(folder)).at(-1)
   if (latest && (latest.proposal || latest.proposalIssues) && !latest.decisions) {
     const prefix = (i: Issue): Issue => ({ ...i, path: `proposal.${i.path}` })

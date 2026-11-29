@@ -17,7 +17,7 @@ export function register(program: Command): void {
     .option('--json', 'machine-readable output')
     .action(async (slug: string, opts: { date?: string; json?: boolean }) => {
       const date = opts.date ?? today()
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
         console.error(`invalid --date "${date}", expected YYYY-MM-DD`)
         process.exitCode = 1
         return
