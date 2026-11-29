@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Threatify CLI wrapper: builds the package on first run, then runs the CLI.
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+ENTRY="$ROOT/dist/cli/index.js"
+
+if [ ! -f "$ENTRY" ] || [ "$ROOT/package.json" -nt "$ENTRY" ]; then
+  echo "threatify: building (first run, this can take a minute)..." >&2
+  (cd "$ROOT" && npm ci --silent && npm run build --silent) >&2
+fi
+
+exec node "$ENTRY" "$@"

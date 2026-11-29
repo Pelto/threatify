@@ -1,0 +1,11 @@
+{
+  "name": "threatify",
+  "owner": { "name": "threatify" },
+  "plugins": [
+    {
+      "name": "threatify",
+      "source": "./",
+      "description": "AI-assisted, cloud-aware threat modelling with a local review workspace"
+    }
+  ]
+}
