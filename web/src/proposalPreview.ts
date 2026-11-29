@@ -8,39 +8,61 @@ type Highlight = NonNullable<RenderOpts['highlight']>
 export type Preview = { ok: true; model: Model; highlight: Highlight } | { ok: false; issues: Issue[] }
 
 const MAX = 40
-const fmt = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v) ?? 'undefined')
 const short = (s: string) => (s.length > MAX ? `${s.slice(0, MAX)}…` : s)
+
+/** A value as readable text: missing as (none), records as `k: v, k2: v2`, arrays comma-separated. */
+export function fmtValue(v: unknown): string {
+  if (v === undefined || v === null) return '(none)'
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.map(fmtValue).join(', ')
+  if (typeof v === 'object') return Object.entries(v).map(([k, x]) => `${k}: ${fmtValue(x)}`).join(', ')
+  return String(v)
+}
 
 /** A readable line for one op. `title` carries the untruncated text when any value was shortened. */
 export function opLine(op: Op, model?: Model | null): { text: string; title?: string } {
   if (op.op === 'add') {
     const v = (op.value ?? {}) as Record<string, unknown>
-    const detail = op.entity === 'flow' ? `${fmt(v.from)} → ${fmt(v.to)}` : v.name ?? v.title ?? ''
-    return { text: `+ add ${op.entity} ${fmt(v.id)} ${fmt(detail)}`.trimEnd().replace(/ ""$/, '') }
+    const detail = op.entity === 'flow' ? `${fmtValue(v.from)} → ${fmtValue(v.to)}` : fmtValue(v.name ?? v.title ?? '')
+    return { text: ['+ add', op.entity, fmtValue(v.id), op.entity === 'flow' || detail ? detail : ''].filter(Boolean).join(' ') }
   }
   if (op.op === 'remove') return { text: `− remove ${op.entity} ${op.id}` }
-  const id = op.entity === 'scope' ? 'scope' : op.id
+  const label = op.entity === 'scope' ? 'scope' : op.id
   const current = model
     ? op.entity === 'scope'
       ? (model.scope as Record<string, unknown>)
       : (model[ENTITY_COLLECTION[op.entity]] as unknown as Record<string, unknown>[]).find(e => e.id === op.id)
     : undefined
-  const parts = Object.entries(op.set).map(([k, v]) => ({
-    full: `${k} ${current ? `${fmt(current[k])} → ` : '→ '}${fmt(v)}`,
-    shown: `${k} ${current ? `${short(fmt(current[k]))} → ` : '→ '}${short(fmt(v))}`,
-  }))
-  const text = `~ update ${op.entity === 'scope' ? '' : `${id}: `}${parts.map(p => p.shown).join(', ')}`.replace('update : ', 'update scope: ')
-  const full = parts.map(p => p.full).join(', ')
-  return full === parts.map(p => p.shown).join(', ') ? { text } : { text, title: `${id}: ${full}` }
+  const fields = Object.entries(op.set).map(([k, v]) => {
+    const oldText = current ? fmtValue(current[k]) : undefined
+    const newText = fmtValue(v)
+    return {
+      full: `${k} ${oldText === undefined ? '' : `${oldText} → `}${newText}`,
+      shown: `${k} ${oldText === undefined ? '' : `${short(oldText)} → `}${short(newText)}`,
+    }
+  })
+  const shown = fields.map(f => f.shown).join(', ')
+  const full = fields.map(f => f.full).join(', ')
+  const text = `~ update ${label}: ${shown}`
+  return full === shown ? { text } : { text, title: `${label}: ${full}` }
 }
 
-const addedId = (op: Op) => (op.op === 'add' ? [fmt((op.value as { id?: unknown } | null)?.id)] : [])
+const addedId = (op: Op) => (op.op === 'add' ? [fmtValue((op.value as { id?: unknown } | null)?.id)] : [])
 
-/** Preview: undecided items count as accept; highlight comes from the ops that would be applied. */
+/**
+ * Preview: undecided items (and overrides still missing a reason) count as accept. Remove ops are not applied,
+ * so the removed entities stay in the preview model and are shown with the `removed` highlight.
+ */
 export function previewOf(model: Model, proposal: Proposal, tentative: Decision[]): Preview {
-  const byItem = new Map(tentative.map(d => [d.item, d]))
+  const byItem = new Map(
+    tentative.filter(d => !(d.decision === 'override' && !d.reason?.trim())).map(d => [d.item, d]),
+  )
   const effective = proposal.items.map(i => byItem.get(i.id) ?? { item: i.id, decision: 'accept' as const })
-  const r = applyDecisions(model, proposal, effective, new Date().toISOString())
+  const withoutRemoves: Proposal = {
+    ...proposal,
+    items: proposal.items.map(i => ({ ...i, ops: i.ops.filter(o => o.op !== 'remove') })),
+  }
+  const r = applyDecisions(model, withoutRemoves, effective, new Date().toISOString())
   if (!r.ok) return r
   const highlight: Highlight = { added: [], changed: [], removed: [] }
   for (const item of proposal.items) {

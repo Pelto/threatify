@@ -69,7 +69,7 @@ export function ProposalView({ proposal, issues = [], model, onSubmit, onChange 
           </div>
         )
       })}
-      <button type="button" onClick={acceptAll}>Accept all changes</button>{' '}
+      <button type="button" className="primary" onClick={acceptAll}>Accept all changes</button>{' '}
       <button type="button" className="primary" disabled={!complete} onClick={() => onSubmit(proposal.items.map(i => decided[i.id]!))}>Submit decisions</button>
     </div>
   )

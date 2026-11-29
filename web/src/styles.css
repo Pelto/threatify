@@ -68,3 +68,13 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: br
 .proposal-item { border-bottom: 1px solid var(--border); padding: 6px 0; }
 .proposal-item .op { font-family: ui-monospace, monospace; font-size: 12px; }
 .proposal-item button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+
+button { font: inherit; font-size: 12px; padding: 3px 10px; margin: 2px 4px 2px 0; border-radius: 6px; cursor: pointer; color: var(--fg); background: var(--bg-2); border: 1px solid var(--border); }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.primary:hover:not(:disabled) { filter: brightness(1.1); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.comment-list button { padding: 0 6px; }
+.proposal input { width: 100%; margin: 4px 0; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+.comment-box textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; font: inherit; }

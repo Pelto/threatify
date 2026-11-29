@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Issue } from '@core/model/issues.js'
 import type { Model } from '@core/model/schema.js'
 import type { Decision } from '@core/proposal/schema.js'
@@ -12,6 +12,8 @@ export function useProposal(model: Model | null, rounds: RoundInfo[], status: St
   const [tentative, setTentative] = useState<Decision[]>([])
   const [issues, setIssues] = useState<Issue[]>([])
   const [error, setError] = useState<string | null>(null)
+  const openRound = open?.round
+  useEffect(() => { setTentative([]); setIssues([]); setError(null) }, [openRound])
   const preview = useMemo(() => (model && open?.proposal ? previewOf(model, open.proposal, tentative) : null), [model, open?.proposal, tentative])
   const submitDecisions = async (decisions: Decision[]) => {
     if (!open) return

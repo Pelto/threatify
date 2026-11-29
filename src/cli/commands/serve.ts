@@ -14,7 +14,7 @@ export function register(program: Command): void {
   program
     .command('serve <folder>')
     .description('start the review server for a model folder (prints JSON)')
-    .option('--port <n>', 'port to listen on (default: random)')
+    .option('--port <n>', 'port to listen on (default: deterministic per folder)')
     .option('--foreground', 'run in this process instead of detaching')
     .action(async (folderArg: string, opts: { port?: string; foreground?: boolean }) => {
       const folder = path.resolve(folderArg)

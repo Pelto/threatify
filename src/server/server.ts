@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import http from 'node:http'
@@ -53,6 +53,9 @@ async function serveStatic(webRoot: string, pathname: string, res: http.ServerRe
     else send(res, 404, { error: 'not found' })
   }
 }
+
+/** 40000 + (sha1(folder) mod 20000). */
+export const defaultPort = (folder: string) => 40000 + (createHash('sha1').update(folder).digest().readUInt32BE(0) % 20000)
 
 export async function startServer(opts: ServerOpts): Promise<RunningServer> {
   const folder = path.resolve(opts.folder)
@@ -135,10 +138,24 @@ export async function startServer(opts: ServerOpts): Promise<RunningServer> {
     }
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(opts.port ?? 0, '127.0.0.1', resolve)
-  })
+  const listen = (port: number) =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(port, '127.0.0.1', () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+  if (opts.port !== undefined) await listen(opts.port)
+  else {
+    // a deterministic port keeps the origin (and so localStorage drafts) stable across restarts
+    try {
+      await listen(defaultPort(folder))
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e
+      await listen(0)
+    }
+  }
   const port = (server.address() as { port: number }).port
   guard = createGuard(port, key)
 

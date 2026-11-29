@@ -19,7 +19,7 @@ export function App() {
   const [diagram, setDiagram] = useState<PositionedDiagram | null>(null)
   const status = state?.current.status ?? 'drafting'
   const live = state?.model ?? null
-  const comments = useComments(live?.title, state?.current.round, diagram)
+  const comments = useComments(live, state?.current.round, diagram)
   const proposal = useProposal(live, state?.rounds ?? [], status)
   const previewing = proposal.preview?.ok ? proposal.preview : null
   const model = previewing?.model ?? live
@@ -47,10 +47,7 @@ export function App() {
               highlight={previewing?.highlight}
               pins={comments.pins}
               onLayout={setDiagram}
-              onSelect={sel => {
-                setSelection(sel)
-                if (sel && sel.kind !== 'threat' && sel.kind !== 'mitigation') comments.setDraft({ target: { type: sel.kind, id: sel.id }, label: sel.id })
-              }}
+              onSelect={setSelection}
               onCanvasClick={pt => {
                 setSelection(null)
                 comments.setDraft({ target: { type: 'canvas', x: Math.round(pt.x), y: Math.round(pt.y) }, label: 'the canvas' })
@@ -63,9 +60,14 @@ export function App() {
           )}
         </div>
         <aside className="side">
-          <Section title="Inspector">{model && <Inspector model={model} selection={selection} />}</Section>
+          <Section title="Inspector">{live && <Inspector model={live} selection={selection} />}</Section>
           <Section title="Your comments">
-            {comments.draft && <CommentBox key={JSON.stringify(comments.draft.target)} label={comments.draft.label} onSave={comments.add} onCancel={() => comments.setDraft(null)} />}
+            {selection && comments.draft?.label !== selection.id && (
+              <button type="button" onClick={() => comments.setDraft({ target: { type: selection.kind, id: selection.id }, label: selection.id })}>
+                Add comment on {selection.id}
+              </button>
+            )}
+            {comments.draft && <CommentBox label={comments.draft.label} onSave={comments.add} onCancel={() => comments.setDraft(null)} />}
             <CommentPanel pending={comments.pending} onRemove={comments.remove} onSend={() => void comments.send()} disabled={status !== 'awaiting-user'} />
             {comments.error && <p className="banner-error" role="alert">{comments.error}</p>}
             {comments.issues.map((i, n) => <p key={n} className="banner-error">{i.message}</p>)}

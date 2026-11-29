@@ -1,3 +1,4 @@
+import './zodConfig.js'
 import { Component, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.js'

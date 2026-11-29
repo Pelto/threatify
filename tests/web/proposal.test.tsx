@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { loadModel } from '../../src/model/io.js'
 import type { Proposal } from '../../src/proposal/schema.js'
 import { ProposalView } from '../../web/src/components/ProposalView.js'
+import { useProposal } from '../../web/src/useProposal.js'
+import type { RoundInfo } from '../../src/review/store.js'
 import { opLine, previewOf } from '../../web/src/proposalPreview.js'
 
 afterEach(cleanup)
@@ -97,7 +99,84 @@ describe('previewOf', () => {
 
   it('reports failure', async () => {
     const m = await model()
-    const bad: Proposal = { round: 1, items: [{ id: 'q', kind: 'change', reason: 'r', ops: [{ op: 'remove', entity: 'flow', id: 'nope' }] }] }
+    const bad: Proposal = { round: 1, items: [{ id: 'q', kind: 'change', reason: 'r', ops: [{ op: 'update', entity: 'flow', id: 'nope', set: { label: 'x' } }] }] }
     expect(previewOf(m, bad, []).ok).toBe(false)
+  })
+})
+
+describe('preview rulings', () => {
+  it('treats an override without a reason as undecided (previews as accept)', async () => {
+    const m = await model()
+    const p = previewOf(m, proposal, [{ item: 'p3', decision: 'override', reason: '' }])
+    expect(p.ok).toBe(true)
+  })
+
+  it('keeps removed entities in the preview with a removed highlight', async () => {
+    const m = await model()
+    const rm: Proposal = { round: 1, items: [{ id: 'r', kind: 'change', reason: 'drop', ops: [
+      { op: 'remove', entity: 'flow', id: 'f5' },
+      { op: 'remove', entity: 'element', id: 'receipts-bucket' },
+    ] }] }
+    const p = previewOf(m, rm, [])
+    expect(p.ok).toBe(true)
+    if (p.ok) {
+      expect(p.model.elements.some(e => e.id === 'receipts-bucket')).toBe(true)
+      expect(p.model.flows.some(f => f.id === 'f5')).toBe(true)
+      expect(p.highlight.removed).toEqual(expect.arrayContaining(['f5', 'receipts-bucket']))
+    }
+  })
+
+  it('resets tentative decisions when the open proposal round changes', async () => {
+    const m = await model()
+    const info = (round: number): RoundInfo => ({ round, dir: '', submission: {} as never, proposal: { ...proposal, round } })
+    const { result, rerender } = renderHook(({ rounds }) => useProposal(m, rounds, 'awaiting-decisions'), { initialProps: { rounds: [info(1)] } })
+    const { act } = await import('@testing-library/react')
+    act(() => result.current.setTentative([{ item: 'p1', decision: 'reject' }]))
+    expect(result.current.preview?.ok && result.current.preview.highlight.added).toEqual([])
+    rerender({ rounds: [info(1), info(2)] })
+    expect(result.current.preview?.ok && result.current.preview.highlight.added).toEqual(['f6'])
+  })
+})
+
+describe('opLine values', () => {
+  it('shows missing values as (none) and records as key: value', async () => {
+    const m = await model()
+    const l = opLine({ op: 'update', entity: 'element', id: 'orders-fn', set: { notable: { vpc: 'none', x: 1 }, tech: ['a', 'b'] } }, m)
+    expect(l.text).toContain('vpc: none, x: 1')
+    expect(l.text).toContain('(none) →')
+    expect(l.text).toContain('a, b')
+    expect(l.text).not.toContain('{')
+  })
+})
+
+describe('comment numbering', () => {
+  it('shows the number from the id after a removal, in pins, list and proposal', async () => {
+    const { useComments } = await import('../../web/src/useComments.js')
+    const { CommentPanel } = await import('../../web/src/components/CommentPanel.js')
+    const { act } = await import('@testing-library/react')
+    const m = await model()
+    localStorage.clear()
+    const { result } = renderHook(() => useComments(m, 1, null))
+    act(() => result.current.setDraft({ target: { type: 'canvas', x: 1, y: 2 }, label: 'canvas' }))
+    act(() => result.current.add('one'))
+    act(() => result.current.setDraft({ target: { type: 'canvas', x: 3, y: 4 }, label: 'canvas' }))
+    act(() => result.current.add('two'))
+    act(() => result.current.remove('c1'))
+    expect(result.current.pins.map(p => p.label)).toEqual(['2'])
+    render(<CommentPanel pending={result.current.pending} onRemove={() => {}} onSend={() => {}} disabled={false} />)
+    expect(document.querySelector('.pin-num')?.textContent).toBe('2')
+    cleanup()
+    render(<ProposalView proposal={{ ...proposal, items: [{ ...proposal.items[0]!, comment: 'c2' }] }} onSubmit={() => {}} />)
+    expect(screen.getByText(/comment #2/)).toBeTruthy()
+    localStorage.clear()
+  })
+
+  it('keys drafts by model identity, not only the title', async () => {
+    const { draftKey } = await import('../../web/src/useComments.js')
+    const m = await model()
+    const other = structuredClone(m)
+    other.scope.request = 'something else'
+    expect(draftKey(m, 1)).not.toBe(draftKey(other, 1))
+    expect(draftKey(m, 1)).toBe(draftKey(structuredClone(m), 1))
   })
 })

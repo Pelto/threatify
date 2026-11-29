@@ -333,3 +333,11 @@ test('CLI serve fails fast when the child cannot start', async () => {
     blocker.close()
   }
 }, 20_000)
+
+test('uses the same default port for the same folder across restarts', async () => {
+  const a = await startServer({ folder, webRoot: path.join(dir, 'nope') })
+  const port = a.port
+  await a.close()
+  server = await startServer({ folder, webRoot: path.join(dir, 'nope') })
+  expect(server.port).toBe(port)
+})
