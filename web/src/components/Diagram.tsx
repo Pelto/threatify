@@ -15,6 +15,8 @@ export type DiagramProps = {
   highlight?: RenderOpts['highlight']
   selected?: string
   pins?: Pin[]
+  /** Called whenever a new layout has been computed, so callers can position pins. */
+  onLayout?: (d: PositionedDiagram) => void
   onSelect: (sel: Selection) => void
   onCanvasClick: (pt: Point) => void
   /** Receives the new absolute nudge for the element (existing nudge plus the drag distance). */
@@ -46,7 +48,11 @@ export function Diagram(props: DiagramProps) {
 
   useEffect(() => {
     let live = true
-    void layoutDiagram(buildVisibleGraph(model, layout), layout).then(d => live && setDiagram(d))
+    void layoutDiagram(buildVisibleGraph(model, layout), layout).then(d => {
+      if (!live) return
+      setDiagram(d)
+      props.onLayout?.(d)
+    })
     return () => { live = false }
   }, [model, layout])
 
