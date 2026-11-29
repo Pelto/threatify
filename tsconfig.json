@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "paths": { "@core/*": ["./src/*"] }
   },
-  "include": ["src", "web/src", "tests", "vitest.config.ts", "web/vite.config.ts"]
+  "include": ["playwright.config.ts", "src", "web/src", "tests", "vitest.config.ts", "web/vite.config.ts"]
 }
