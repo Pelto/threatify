@@ -1,33 +1,16 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
+import { cli, example, startServe } from './serve.js'
 
 const run = promisify(execFile)
-const root = path.resolve(import.meta.dirname, '../..')
-const cli = path.join(root, 'dist/cli/index.js')
-const example = path.join(root, 'skills/threat-model/references/example')
 
 let folder: string
-let server: ChildProcess | undefined
+let stop: (() => void) | undefined
 let url: string
-
-function startServe(dir: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    server = spawn(process.execPath, [cli, 'serve', dir, '--foreground', '--port', '0'], {
-      stdio: ['ignore', 'pipe', 'inherit'],
-    })
-    let buf = ''
-    server.stdout!.on('data', d => {
-      buf += String(d)
-      const line = buf.split('\n').find(l => l.startsWith('{'))
-      if (line) resolve((JSON.parse(line) as { url: string }).url)
-    })
-    server.on('exit', code => reject(new Error(`server exited early (${code})`)))
-  })
-}
 
 async function awaitReview(): Promise<{ code: number; out: any }> {
   try {
@@ -41,12 +24,13 @@ async function awaitReview(): Promise<{ code: number; out: any }> {
 test.beforeAll(async () => {
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'threatify-e2e-'))
   await fs.cp(example, folder, { recursive: true })
-  url = await startServe(folder)
+  const server = await startServe(folder)
+  url = server.url
+  stop = server.stop
 })
 
 test.afterAll(async () => {
-  server?.removeAllListeners('exit')
-  server?.kill('SIGTERM')
+  stop?.()
   await fs.rm(folder, { recursive: true, force: true })
 })
 

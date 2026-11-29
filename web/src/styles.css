@@ -31,14 +31,21 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: br
 .banner-error ul { margin: 4px 0 0; padding-left: 18px; }
 
 .main { display: flex; flex: 1; min-height: 0; }
-.canvas { flex: 0 0 70%; max-width: 70%; overflow: auto; padding: 12px; }
+.canvas { flex: 0 0 70%; max-width: 70%; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .side { flex: 1; min-width: 260px; overflow: auto; border-left: 1px solid var(--border); background: var(--bg-2); padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .section { background: var(--bg-3); border-radius: 8px; padding: 10px 12px; }
 .section h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 
-.diagram { position: relative; user-select: none; }
-.diagram-svg svg { width: 100%; height: auto; display: block; }
-.tf-overlay { position: absolute; inset: 0; width: 100%; height: auto; pointer-events: none; }
+/* The diagram is a fixed viewport; the stage inside it is sized and moved by the zoom/pan view. */
+.diagram { position: relative; flex: 1; min-height: 0; overflow: hidden; user-select: none; touch-action: none; cursor: grab; }
+.diagram.panning, .diagram.panning [data-tf-kind] { cursor: grabbing; }
+.diagram .loading { padding: 12px; margin: 0; }
+.diagram-stage { position: absolute; left: 0; top: 0; }
+.diagram-svg, .diagram-svg svg { width: 100%; height: 100%; display: block; }
+.tf-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.diagram-zoom { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 2px; padding: 2px 4px; cursor: default; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.diagram-zoom button { margin: 0; min-width: 28px; }
+.zoom-level { min-width: 44px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tf-overlay .pin circle { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
 .tf-overlay .pin text { fill: #fff; font: 700 11px system-ui, sans-serif; }
 
