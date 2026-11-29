@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { CommentTarget, Triage } from '@core/review/store.js'
 import type { Model, Threat } from '@core/model/schema.js'
 import { EvidenceList } from './EvidenceList.js'
+import { AgentWorking } from './AgentWorking.js'
 
 const GROUPS: [Threat['status'], string][] = [
   ['open', 'Open'],
@@ -28,6 +29,10 @@ export type ThreatsTabProps = {
   onComment: (target: CommentTarget) => void
   selected?: string
   onSelect?: (id: string) => void
+  /** The agent is identifying threats (pending stage change to threats). */
+  working?: boolean
+  /** When that round was submitted, for the elapsed counter. */
+  since?: string
 }
 
 type CardProps = Pick<ThreatsTabProps, 'onTriage' | 'onClear' | 'onComment' | 'onSelect' | 'readOnly'> & { t: Threat; pending?: Triage; selected: boolean }
@@ -93,20 +98,22 @@ function ThreatCard({ t, pending, selected, onTriage, onClear, onComment, onSele
   )
 }
 
-export function ThreatsTab({ model, pendingTriage, onTriage, onClear, readOnly, onComment, selected, onSelect }: ThreatsTabProps) {
+export function ThreatsTab({ model, pendingTriage, onTriage, onClear, readOnly, onComment, selected, onSelect, working, since }: ThreatsTabProps) {
   const open = model.threats.filter(t => t.status === 'open' || t.status === 'mitigate')
   const count = (impact: Threat['impact']) => open.filter(t => t.impact === impact).length
   const pendingFor = (id: string) => pendingTriage.find(p => p.threat === id)
+  const empty = model.threats.length === 0
   return (
     <div className="threats">
-      <div className="sum">
+      {working && <AgentWorking label="Agent is identifying threats…" since={since} />}
+      {!(working && empty) && <div className="sum">
         <span><b className="c-h">{count('high')}</b> high</span>
         <span><b className="c-m">{count('med')}</b> medium</span>
         <span><b className="c-l">{count('low')}</b> low</span>
         <span><b className="c-ok">{model.threats.filter(t => t.status === 'mitigated').length}</b> mitigated</span>
         <span className="muted">{model.threats.filter(t => t.status === 'accepted').length} accepted</span>
-      </div>
-      {model.threats.length === 0 && <p className="muted">No threats proposed yet.</p>}
+      </div>}
+      {empty && !working && <p className="muted">No threats proposed yet.</p>}
       {GROUPS.map(([status, heading]) => {
         const ts = model.threats.filter(t => t.status === status)
         if (ts.length === 0) return null

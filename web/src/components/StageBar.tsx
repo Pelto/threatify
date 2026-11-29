@@ -14,6 +14,15 @@ const STATUS_TEXT: Record<Status, string> = {
   'awaiting-user': 'Waiting for you',
 }
 
+/** What the agent does after a stage change; other rounds keep the generic text. */
+const WORKING_TEXT: Partial<Record<Stage, string>> = {
+  threats: 'Agent is identifying threats…',
+  mitigations: 'Agent is proposing mitigations…',
+}
+
+const statusText = (status: Status, toStage?: Stage) =>
+  (status === 'agent-working' && toStage && WORKING_TEXT[toStage]) || STATUS_TEXT[status]
+
 const ACTIONS: Partial<Record<Stage, { label: string; to: Stage }>> = {
   model: { label: 'Model looks right → Threats', to: 'threats' },
   threats: { label: 'Threats triaged → Mitigations', to: 'mitigations' },
@@ -25,6 +34,8 @@ export type StageChange = { type: 'stage-change'; toStage: Stage; comments: Comm
 export type StageBarProps = {
   stage: Stage
   status: Status
+  /** Target of the stage change the agent is working on, if any. */
+  toStage?: Stage
   issues?: Issue[]
   /** The tab being looked at; defaults to the server's stage. */
   view?: Stage
@@ -34,7 +45,7 @@ export type StageBarProps = {
   onSubmit?: (change: StageChange) => void
 }
 
-export function StageBar({ stage, status, issues = [], view = stage, comments = [], triage = [], onView, onSubmit }: StageBarProps) {
+export function StageBar({ stage, status, toStage, issues = [], view = stage, comments = [], triage = [], onView, onSubmit }: StageBarProps) {
   const errors = issues.filter(i => i.level === 'error')
   const reached = (id: Stage) => id === stage || STAGES.findIndex(s => s.id === id) < STAGES.findIndex(s => s.id === stage) || stage === 'done'
   const ready = status === 'awaiting-user'
@@ -58,7 +69,7 @@ export function StageBar({ stage, status, issues = [], view = stage, comments = 
         {action && <button type="button" className="primary" disabled={!ready} onClick={() => go(action.to)}>{action.label}</button>}
         {back && <button type="button" className="primary" disabled={!ready} onClick={() => go(back.id)}>Return to {back.label}{unsent > 0 && ` (sends ${unsent} pending)`}</button>}
         {unsent > 0 && <span className="unsent">{unsent} unsent</span>}
-        <span className={`status status-${status}`}>{STATUS_TEXT[status]}</span>
+        <span className={`status status-${status}`}>{statusText(status, toStage)}</span>
       </div>
       {errors.length > 0 && (
         <div className="banner-error" role="alert">

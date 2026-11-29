@@ -1,16 +1,23 @@
 import type { CommentTarget } from '@core/review/store.js'
 import type { Model } from '@core/model/schema.js'
+import { AgentWorking } from './AgentWorking.js'
 
 export type MitigationsTabProps = {
   model: Model
   onComment: (target: CommentTarget) => void
   onSelectThreat?: (id: string) => void
+  /** The agent is proposing mitigations (pending stage change to mitigations). */
+  working?: boolean
+  /** When that round was submitted, for the elapsed counter. */
+  since?: string
 }
 
-export function MitigationsTab({ model, onComment, onSelectThreat }: MitigationsTabProps) {
-  if (model.mitigations.length === 0) return <p className="muted">No mitigations proposed yet.</p>
+export function MitigationsTab({ model, onComment, onSelectThreat, working, since }: MitigationsTabProps) {
+  const spinner = working && <AgentWorking label="Agent is proposing mitigations…" since={since} />
+  if (model.mitigations.length === 0) return spinner || <p className="muted">No mitigations proposed yet.</p>
   return (
     <div className="mitigations">
+      {spinner}
       {model.mitigations.map(m => (
         <div key={m.id} className={`thr thr-${m.priority === 'high' ? 'h' : m.priority === 'med' ? 'm' : 'l'}`} data-mitigation={m.id}>
           <h5>{m.id} · {m.title}</h5>

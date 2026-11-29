@@ -9,6 +9,8 @@ import { ThreatsTab } from '../../web/src/components/ThreatsTab.js'
 import { MitigationsTab } from '../../web/src/components/MitigationsTab.js'
 import { StageBar } from '../../web/src/components/StageBar.js'
 import { EvidenceList } from '../../web/src/components/EvidenceList.js'
+import { AgentWorking } from '../../web/src/components/AgentWorking.js'
+import { agentWork } from '../../web/src/agentWork.js'
 
 afterEach(cleanup)
 
@@ -166,5 +168,87 @@ describe('fix round 1', () => {
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ triage: [] }))
       localStorage.clear()
     })
+  })
+})
+
+describe('agent working on a stage change (issue #2)', () => {
+  const round = (n: number, type: 'comments' | 'stage-change', toStage?: 'threats' | 'mitigations' | 'done' | 'model', extra: object = {}) =>
+    ({ round: n, dir: `review/round-0${n}`, submission: { round: n, stage: 'model', type, ...(toStage ? { toStage } : {}), submittedAt: '2026-11-29T10:00:00.000Z', comments: [], triage: [] }, ...extra }) as never
+
+  describe('agentWork', () => {
+    it('returns the pending stage change while the agent works', () => {
+      expect(agentWork('agent-working', [round(1, 'stage-change', 'threats')])).toEqual({ toStage: 'threats', since: '2026-11-29T10:00:00.000Z' })
+      expect(agentWork('drafting', [round(1, 'stage-change', 'mitigations')])).toEqual({ toStage: 'mitigations', since: '2026-11-29T10:00:00.000Z' })
+    })
+    it('has no toStage for a comment round', () => {
+      expect(agentWork('agent-working', [round(1, 'comments')])).toEqual({ since: '2026-11-29T10:00:00.000Z' })
+    })
+    it('is undefined when the agent is not working', () => {
+      expect(agentWork('awaiting-decisions', [round(1, 'stage-change', 'threats')])).toBeUndefined()
+      expect(agentWork('awaiting-user', [round(1, 'stage-change', 'threats')])).toBeUndefined()
+      expect(agentWork('drafting', [])).toEqual({})
+    })
+  })
+
+  const empty = async () => ({ ...(await example()), threats: [], mitigations: [] })
+
+  it('ThreatsTab shows a spinner instead of the empty state and zero counts', async () => {
+    render(<ThreatsTab model={await empty()} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} working />)
+    expect(screen.getByRole('status').textContent).toBe('Agent is identifying threats…')
+    expect(screen.queryByText('No threats proposed yet.')).toBeNull()
+    expect(document.querySelector('.threats .sum')).toBeNull()
+  })
+
+  it('ThreatsTab shows the empty state only when the agent is not working', async () => {
+    render(<ThreatsTab model={await empty()} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByText('No threats proposed yet.')).toBeTruthy()
+    expect(document.querySelector('.threats .sum')).not.toBeNull()
+  })
+
+  it('ThreatsTab keeps existing threats listed under the spinner', async () => {
+    render(<ThreatsTab model={await example()} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} working />)
+    expect(screen.getByRole('status').textContent).toBe('Agent is identifying threats…')
+    expect(document.querySelector('[data-threat="T1"]')).not.toBeNull()
+  })
+
+  it('MitigationsTab shows a spinner instead of the empty state', async () => {
+    const { rerender } = render(<MitigationsTab model={await empty()} onComment={() => {}} working />)
+    expect(screen.getByRole('status').textContent).toBe('Agent is proposing mitigations…')
+    expect(screen.queryByText('No mitigations proposed yet.')).toBeNull()
+    rerender(<MitigationsTab model={await empty()} onComment={() => {}} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByText('No mitigations proposed yet.')).toBeTruthy()
+  })
+
+  it('the spinner counts elapsed time since the submission', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-11-29T10:00:05.000Z'))
+      render(<AgentWorking label="Agent is identifying threats…" since="2026-11-29T10:00:00.000Z" />)
+      expect(screen.getByText('0:05 elapsed')).toBeTruthy()
+      act(() => vi.advanceTimersByTime(60_000))
+      expect(screen.getByText('1:05 elapsed')).toBeTruthy()
+      act(() => vi.advanceTimersByTime(3_600_000))
+      expect(screen.getByText('1:01:05 elapsed')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the spinner omits the counter without a valid start time', () => {
+    render(<AgentWorking label="Agent is identifying threats…" />)
+    expect(screen.queryByText(/elapsed/)).toBeNull()
+  })
+
+  it('StageBar status text names the stage the agent is working towards', () => {
+    const { rerender } = render(<StageBar stage="threats" status="agent-working" toStage="threats" />)
+    expect(screen.getByText('Agent is identifying threats…')).toBeTruthy()
+    rerender(<StageBar stage="mitigations" status="agent-working" toStage="mitigations" />)
+    expect(screen.getByText('Agent is proposing mitigations…')).toBeTruthy()
+    rerender(<StageBar stage="threats" status="agent-working" />)
+    expect(screen.getByText('Agent is working on your comments…')).toBeTruthy()
+    rerender(<StageBar stage="threats" status="awaiting-user" toStage="threats" />)
+    expect(screen.getByText('Waiting for you')).toBeTruthy()
   })
 })

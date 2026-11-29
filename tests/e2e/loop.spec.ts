@@ -93,4 +93,15 @@ items:
   const second = await awaitReview()
   expect(second.code).toBe(0)
   expect(second.out).toMatchObject({ type: 'stage-change', toStage: 'threats' })
+
+  // while the agent sweeps for threats the Threats tab says so, with an elapsed counter
+  const side = page.locator('.side')
+  await expect(side.getByRole('status')).toHaveText('Agent is identifying threats…')
+  await expect(side.getByText(/^\d+:\d\d elapsed$/)).toBeVisible()
+  await expect(page.locator('.stagebar .status')).toHaveText('Agent is identifying threats…')
+
+  await fs.mkdir(path.join(folder, 'review/round-02'), { recursive: true })
+  await fs.writeFile(path.join(folder, 'review/round-02/proposal.yaml'), 'round: 2\nmessage: No new threats\nitems: []\n')
+  await expect(page.getByText('Proposal ready — review it')).toBeVisible()
+  await expect(side.getByRole('status')).toHaveCount(0)
 })

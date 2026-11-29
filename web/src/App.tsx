@@ -13,6 +13,7 @@ import { StageBar } from './components/StageBar.js'
 import { useComments } from './useComments.js'
 import { threatHighlight, useStageView } from './useStageView.js'
 import { useProposal } from './useProposal.js'
+import { agentWork } from './agentWork.js'
 import { useLayout, useWorkspace, type Selection } from './useWorkspace.js'
 
 export function App() {
@@ -34,6 +35,7 @@ export function App() {
 
   if (!state) return <div className="boot">{error ? `Cannot reach the server: ${error}` : 'Loading…'}</div>
   const { issues, current } = state
+  const work = agentWork(current.status, state.rounds)
 
   return (
     <div className="app">
@@ -42,6 +44,7 @@ export function App() {
         <StageBar
           stage={current.stage}
           status={current.status}
+          toStage={work?.toStage}
           issues={issues}
           view={sv.view}
           comments={comments.pending}
@@ -79,7 +82,7 @@ export function App() {
           {sv.view === 'model' && <Section title="Inspector">{live && <Inspector model={live} selection={selection} />}</Section>}
           {sv.view === 'threats' && live && (
             <Section title="Threats">
-              <ThreatsTab model={live} pendingTriage={sv.triage} onTriage={sv.onTriage} onClear={sv.onClear} readOnly={current.stage === 'done'} onComment={commentOn} selected={selection?.kind === 'threat' ? selection.id : undefined} onSelect={id => sv.selectThreat(id)} />
+              <ThreatsTab model={live} pendingTriage={sv.triage} onTriage={sv.onTriage} onClear={sv.onClear} readOnly={current.stage === 'done'} onComment={commentOn} selected={selection?.kind === 'threat' ? selection.id : undefined} onSelect={id => sv.selectThreat(id)} working={work?.toStage === 'threats'} since={work?.since} />
             </Section>
           )}
           {sv.view === 'done' && (
@@ -89,7 +92,7 @@ export function App() {
           )}
           {sv.view === 'mitigations' && live && (
             <Section title="Mitigations">
-              <MitigationsTab model={live} onComment={commentOn} onSelectThreat={id => sv.selectThreat(id, true)} />
+              <MitigationsTab model={live} onComment={commentOn} onSelectThreat={id => sv.selectThreat(id, true)} working={work?.toStage === 'mitigations'} since={work?.since} />
             </Section>
           )}
           <Section title="Your comments">
