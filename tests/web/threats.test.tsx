@@ -51,6 +51,18 @@ describe('ThreatsTab', () => {
     fireEvent.click(card)
     expect(onSelect).toHaveBeenCalledWith('T1')
   })
+
+  it('Mitigate closes an open rationale box', async () => {
+    const model = await example()
+    const onTriage = vi.fn()
+    render(<ThreatsTab model={model} pendingTriage={[]} onTriage={onTriage} onComment={() => {}} />)
+    const card = document.querySelector('[data-threat="T1"]') as HTMLElement
+    fireEvent.click(card.querySelector('button[data-action="accepted"]')!)
+    expect(screen.getByLabelText(/rationale/i)).toBeTruthy()
+    fireEvent.click(card.querySelector('button[data-action="mitigate"]')!)
+    expect(screen.queryByLabelText(/rationale/i)).toBeNull()
+    expect(onTriage).toHaveBeenCalledWith({ threat: 'T1', status: 'mitigate' })
+  })
 })
 
 describe('MitigationsTab', () => {

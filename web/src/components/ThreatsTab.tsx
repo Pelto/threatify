@@ -50,6 +50,11 @@ function ThreatCard({ t, pending, selected, onTriage, onClear, onComment, onSele
     onTriage({ threat: t.id, status: asking, rationale: rationale.trim() })
     setAsking(null); setRationale(''); setMissing(false)
   }
+  const mitigate = () => {
+    setAsking(null); setRationale(''); setMissing(false)
+    if (pending?.status === 'mitigate') onClear?.(t.id)
+    else onTriage({ threat: t.id, status: 'mitigate' })
+  }
   return (
     <div className={`thr thr-${severity(t)}${selected ? ' thr-selected' : ''}`} data-threat={t.id} onClick={() => onSelect?.(t.id)}>
       <h5>{t.id} · {t.title}</h5>
@@ -76,7 +81,7 @@ function ThreatCard({ t, pending, selected, onTriage, onClear, onComment, onSele
       <div className="btns">
         {triageable && (
           <>
-            <button type="button" data-action="mitigate" aria-pressed={pending?.status === 'mitigate'} onClick={stop(() => (pending?.status === 'mitigate' ? onClear?.(t.id) : onTriage({ threat: t.id, status: 'mitigate' })))}>Mitigate</button>
+            <button type="button" data-action="mitigate" aria-pressed={pending?.status === 'mitigate'} onClick={stop(mitigate)}>Mitigate</button>
             <button type="button" data-action="accepted" aria-pressed={pending?.status === 'accepted'} onClick={stop(() => (pending?.status === 'accepted' ? onClear?.(t.id) : setAsking('accepted')))}>Accept risk</button>
             <button type="button" data-action="not-applicable" aria-pressed={pending?.status === 'not-applicable'} onClick={stop(() => (pending?.status === 'not-applicable' ? onClear?.(t.id) : setAsking('not-applicable')))}>Not applicable</button>
           </>
