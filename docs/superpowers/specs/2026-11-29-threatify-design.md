@@ -1,7 +1,7 @@
 # Threatify: design
 
 Date: 2026-11-29
-Status: draft for review
+Status: approved (2026-11-29)
 
 ## Intent
 
@@ -42,7 +42,7 @@ These make it a failure even if it technically works:
 
 - **Noise.** A long list of generic "an attacker could spoof X" entries, one per arrow. Threats that existing controls already cover must appear as mitigated, with evidence, not as open gaps.
 - **A yes-man agent.** If the user's correction contradicts the code ("Orders λ isn't in the VPC" when IaC says it is), the agent pushes back with the evidence instead of silently complying.
-- **Made-up evidence.** Every evidence reference must point to a real file and line. Validation enforces this.
+- **Made-up evidence.** Every `file` evidence reference must point to a real file and line at the snapshot commit, and every other kind must carry its required fields. Validation enforces this.
 - **Tool-owned data.** Everything lives in the repo as plain files. The tool must work with nothing but the model folder.
 - **An insecure local server.** This is a security tool. The server binds to localhost only and requires a per-session secret.
 
