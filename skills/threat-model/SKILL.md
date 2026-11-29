@@ -50,8 +50,9 @@ Work through these in order. Stages can be revisited.
 - [ ] Parse the request. If it is ambiguous (several candidate flows or services), ask one question.
 - [ ] Choose the C4 level: whole system, container level; a service or component, container level with that component expanded; a flow, the elements on its path with the flow in `focus`; a function, component level around that function.
 - [ ] Choose the environment (rule 9).
+- [ ] Decide which repo hosts the models. In a multi-repo session, ask the user which one, defaulting to the current repo. Run `init` and `new` from the root of that repo (`cd` there first): they find `threatify.yaml` and `modelsDir` relative to the working directory.
 - [ ] If there is no `threatify.yaml` at the repo root, ask the user about sources (see step 2), then run `threatify init` and offer to record repos and cloud targets in it. Machine-specific repo paths belong in `threatify.local.yaml`, which `init` git-ignores. Format: `modelsDir`, `repos: [{name: org/repo, path, remote}]`, `cloud: [{environment, provider, account, region, profile}]`.
-- [ ] Run `threatify new <slug>` (slug from the request, e.g. `orders-api`). Note the folder it prints.
+- [ ] Run `threatify new <slug>` (slug from the request, e.g. `orders-api`). It prints an absolute path. Use that path as `<folder>` for the rest of the session, from any working directory.
 
 ### 2. Discover and draft
 
@@ -72,7 +73,7 @@ Work through these in order. Stages can be revisited.
 Repeat until the user moves to Threats:
 
 - [ ] Run `threatify await-review <folder> --timeout 540`. If your harness supports background commands that notify on exit, you may run it in the background instead and wait for the notification. See "Reading a submission" below.
-- [ ] Handle the submission (below). A `comments` round gets a proposal. A `stage-change` round is covered in steps 5 and 7.
+- [ ] Handle the submission (below). A `comments` round gets a proposal. Every submitted round gets a `proposal.yaml`, including stage changes (steps 5, 7 and 8).
 - [ ] Write `<folder>/review/round-NN/proposal.yaml`, where `NN` is the `round` number from the submission, zero padded (`round: 2` is `round-02`). Format in `references/schema.md`, "Proposals".
 - [ ] Run `threatify validate <folder>`. Fix errors in the proposal.
 - [ ] Tell the user in one line that the proposal is on the page, then await again.
@@ -100,8 +101,9 @@ You enter this stage on a `stage-change` submission with `toStage: "mitigations"
 
 ### 8. Finish
 
-You get a `stage-change` submission with `toStage: "done"`. It needs no proposal.
+You get a `stage-change` submission with `toStage: "done"`. Like every round, it gets a proposal.
 
+- [ ] Write `<folder>/review/round-NN/proposal.yaml` with `items: []` and a short `message` (for example "Review complete, rendering the final document"). This is required: it releases the page from the waiting state. Write it before `render`.
 - [ ] Run `threatify validate <folder>`. Fix any errors with the user. `render` refuses to run while the model has errors, because it validates the model.
 - [ ] Run `threatify render <folder>`. It writes `README.md` and `diagram.svg`.
 - [ ] Run `threatify stop <folder>`.
@@ -116,7 +118,7 @@ You get a `stage-change` submission with `toStage: "done"`. It needs no proposal
 ```
 
 - `status: "timeout"` with exit code `2`: nothing was submitted. Run the same command again. Repeat as long as the user may still be reviewing. If several rounds in a row time out, check that the server still runs (`threatify serve <folder>` is idempotent and prints the URL again) and tell the user where to find it.
-- `round`: the round number. Your proposal goes in `review/round-NN/proposal.yaml` with that number, and the proposal's own `round` field must match.
+- `round`: the round number. Your proposal goes in `review/round-NN/proposal.yaml` with that number, and the proposal's own `round` field must equal it (`validate` reports `proposal-round-mismatch` otherwise).
 - `stage`: the stage the user was in (`model`, `threats`, `mitigations`, `done`). `type` is `comments` or `stage-change`. `toStage` is present on a stage change.
 - `comments[]`: each has an `id`, a `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation` or `canvas`, with an `id`, or `x`/`y` for the canvas) and the `text`. Answer every comment: a change item, a pushback item, or a short `reason` saying why no change is needed. Put the comment id in the item's `comment` field.
 - `triage[]`: `{threat, status, rationale?}` decisions the user made. Already applied by the server.

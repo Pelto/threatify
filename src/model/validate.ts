@@ -18,6 +18,14 @@ export async function validateFolder(folder: string, opts: { includeProposal?: b
   if (latest && (latest.proposal || latest.proposalIssues) && !latest.decisions) {
     const prefix = (i: Issue): Issue => ({ ...i, path: `proposal.${i.path}` })
     issues.push(...(latest.proposalIssues ?? []).map(prefix))
+    if (latest.proposal && latest.proposal.round !== latest.round) {
+      issues.push({
+        level: 'error',
+        code: 'proposal-round-mismatch',
+        path: 'proposal.round',
+        message: `proposal.yaml says round ${latest.proposal.round} but sits in round-${String(latest.round).padStart(2, '0')}`,
+      })
+    }
     if (latest.proposal) {
       const decisions = latest.proposal.items.map(i => ({ item: i.id, decision: 'accept' as const }))
       const r = applyDecisions(model, latest.proposal, decisions, new Date().toISOString())
