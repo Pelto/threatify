@@ -1,0 +1,59 @@
+import type { Issue } from '@core/model/issues.js'
+import type { Model } from '@core/model/schema.js'
+import type { LayoutState } from '@core/render/layoutState.js'
+import type { RoundInfo, Stage, Status } from '@core/review/store.js'
+
+export type AppState = {
+  model: Model | null
+  issues: Issue[]
+  layout: LayoutState
+  rounds: RoundInfo[]
+  current: { stage: Stage; status: Status; round: number }
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string, readonly issues: Issue[] = []) {
+    super(message)
+  }
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, { credentials: 'same-origin', ...init })
+  const text = await res.text()
+  const body = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+  if (!res.ok) {
+    throw new ApiError(res.status, String(body.error ?? `HTTP ${res.status}`), (body.issues as Issue[] | undefined) ?? [])
+  }
+  return body as T
+}
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+export const getState = () => call<AppState>('/api/state')
+export const submit = (body: unknown) => call<{ submission: unknown }>('/api/submit', json('POST', body))
+export const decide = (body: { round: number; decisions: unknown[] }) => call<object>('/api/decide', json('POST', body))
+export const putLayout = (state: LayoutState) => call<object>('/api/layout', json('PUT', state))
+
+/** Subscribe to server "changed" events. Reconnects after 1 s; returns an unsubscribe function. */
+export function connectChanges(onChange: () => void): () => void {
+  let ws: WebSocket | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let closed = false
+  const open = () => {
+    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)
+    ws.onmessage = () => onChange()
+    ws.onclose = () => {
+      if (!closed) timer = setTimeout(open, 1000)
+    }
+  }
+  open()
+  return () => {
+    closed = true
+    clearTimeout(timer)
+    ws?.close()
+  }
+}
