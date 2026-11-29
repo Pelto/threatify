@@ -65,38 +65,74 @@ export async function startServer(opts: ServerOpts): Promise<RunningServer> {
   const wss = new WebSocketServer({ noServer: true })
   const sockets = new Set<Socket>()
 
-  const server = http.createServer(async (req, res) => {
-    lastActivity = Date.now()
+  /** Origin-form targets only; anything else (e.g. "//", absolute or authority forms) is rejected. */
+  const parseTarget = (raw: string | undefined): URL | null => {
+    if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return null
+    try {
+      return new URL(raw, 'http://localhost')
+    } catch {
+      return null
+    }
+  }
+
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     if (!guard.hostOk(req) || !guard.originOk(req, false)) return send(res, 403, { error: 'forbidden' })
-    const url = new URL(req.url ?? '/', 'http://localhost')
+    const url = parseTarget(req.url)
+    if (!url) return send(res, 400, { error: 'bad request' })
     const queryKey = url.searchParams.get('key')
     if (queryKey !== null) {
       if (!guard.keyOk(queryKey)) return send(res, 403, { error: 'forbidden' })
+      lastActivity = Date.now()
       url.searchParams.delete('key')
       res.writeHead(302, {
         'set-cookie': `${COOKIE}=${key}; HttpOnly; SameSite=Strict; Path=/`,
-        location: url.pathname + url.search,
+        location: url.pathname.replace(/^\/+/, '/') + url.search,
       }).end()
       return
     }
     if (!guard.hasCookie(req)) return send(res, 403, { error: 'forbidden' })
+    lastActivity = Date.now()
+    if (url.pathname === '/api/shutdown') {
+      if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' })
+      if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' })
+      await clearRuntime(folder)
+      res.writeHead(202, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end('{"status":"stopping"}')
+      res.on('finish', () => { setImmediate(() => void close()) })
+      return
+    }
     if (url.pathname.startsWith('/api/') || url.pathname === '/api') return handleApi(folder, req, res, url.pathname)
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' })
     await serveStatic(webRoot, url.pathname, res)
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch(() => {
+      if (!res.headersSent) send(res, 500, { error: 'internal error' })
+      else res.destroy()
+    })
   })
+  server.on('clientError', (_err, sock) => { sock.destroy() })
   server.on('connection', s => {
     sockets.add(s)
     s.on('close', () => sockets.delete(s))
+    s.on('error', () => s.destroy())
   })
   server.on('upgrade', (req, socket, head) => {
-    lastActivity = Date.now()
-    const reject = () => socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
-    if (pathname !== '/ws' || !guard.hostOk(req) || !guard.originOk(req, true) || !guard.hasCookie(req)) return reject()
-    wss.handleUpgrade(req, socket, head, ws => {
+    socket.on('error', () => socket.destroy())
+    try {
+      const reject = () => socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+      const url = parseTarget(req.url)
+      if (!url) return void socket.destroy()
+      if (url.pathname !== '/ws' || !guard.hostOk(req) || !guard.originOk(req, true) || !guard.hasCookie(req)) return reject()
       lastActivity = Date.now()
-      ws.on('message', () => { lastActivity = Date.now() })
-    })
+      wss.handleUpgrade(req, socket, head, ws => {
+        lastActivity = Date.now()
+        ws.on('error', () => ws.terminate())
+        ws.on('message', () => { lastActivity = Date.now() })
+      })
+    } catch {
+      socket.destroy()
+    }
   })
 
   await new Promise<void>((resolve, reject) => {

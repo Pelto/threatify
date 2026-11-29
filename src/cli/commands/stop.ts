@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { Command } from 'commander'
-import { clearRuntime, readRuntime } from '../../server/runtime.js'
+import { clearRuntime, keyOf, readRuntimeFile } from '../../server/runtime.js'
 
 export function register(program: Command): void {
   program
@@ -8,13 +8,22 @@ export function register(program: Command): void {
     .description('stop the review server for a model folder')
     .action(async (folderArg: string) => {
       const folder = path.resolve(folderArg)
-      const info = await readRuntime(folder)
-      if (info) {
+      const info = await readRuntimeFile(folder)
+      const key = info ? keyOf(info) : null
+      let stopped = false
+      if (info && key) {
         try {
-          process.kill(info.pid, 'SIGTERM')
-        } catch { /* already gone */ }
+          const res = await fetch(`http://127.0.0.1:${info.port}/api/shutdown`, {
+            method: 'POST',
+            headers: { cookie: `tf_key=${key}`, 'content-type': 'application/json' },
+            body: '{}',
+            signal: AbortSignal.timeout(3000),
+          })
+          await res.arrayBuffer()
+          stopped = res.status === 202
+        } catch { /* not reachable: nothing to stop */ }
       }
       await clearRuntime(folder)
-      process.stdout.write('{"status":"stopped"}\n')
+      process.stdout.write(`${JSON.stringify({ status: stopped ? 'stopped' : 'not-running' })}\n`)
     })
 }

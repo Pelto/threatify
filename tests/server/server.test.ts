@@ -1,12 +1,14 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import http from 'node:http'
+import net from 'node:net'
+import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import WebSocket from 'ws'
 import { loadModel, saveModel } from '../../src/model/io.js'
-import { readRuntime } from '../../src/server/runtime.js'
+import { readRuntime, runtimePath, writeRuntime } from '../../src/server/runtime.js'
 import { startServer } from '../../src/server/server.js'
 
 const REPO = path.resolve(__dirname, '../..')
@@ -182,6 +184,91 @@ test('idle timeout closes the server', async () => {
   await expect(fetch(`http://127.0.0.1:${port}/api/state`)).rejects.toThrow()
 }, 10_000)
 
+
+function rawSocket(port: number, payload: string): Promise<string> {
+  return new Promise(resolve => {
+    const sock = net.connect(port, '127.0.0.1', () => sock.write(payload))
+    let data = ''
+    sock.on('data', d => { data += d })
+    sock.on('close', () => resolve(data))
+    sock.on('error', () => resolve(data))
+    setTimeout(() => { sock.destroy() }, 2000)
+  })
+}
+const alive = async () => (await fetch(`${base()}/api/state`, { headers: { cookie: cookie() } })).status === 200
+
+test('malformed targets: 400 and the server survives', async () => {
+  await start()
+  const host = `127.0.0.1:${server!.port}`
+  for (const target of ['//', '//api/state', '/%']) {
+    const out = await rawSocket(server!.port, `GET ${target} HTTP/1.1\r\nHost: ${host}\r\nCookie: ${cookie()}\r\nConnection: close\r\n\r\n`)
+    if (target === '/%') expect(out).not.toContain('"model"')
+    else expect(out.startsWith('HTTP/1.1 400')).toBe(true)
+    expect(await alive()).toBe(true)
+  }
+  const up = await rawSocket(server!.port, `GET // HTTP/1.1\r\nHost: ${host}\r\nCookie: ${cookie()}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`)
+  expect(up).not.toContain('101')
+  expect(await alive()).toBe(true)
+  const garbage = await rawSocket(server!.port, 'NOT HTTP AT ALL\r\n\r\n')
+  expect(garbage).not.toContain('200')
+  expect(await alive()).toBe(true)
+})
+
+test('HEAD/OPTIONS without cookie 403; Origin null and empty Host 403; case/double slash are not the API', async () => {
+  await start()
+  for (const method of ['HEAD', 'OPTIONS']) {
+    const r = await fetch(`${base()}/api/state`, { method })
+    expect(r.status).toBe(403)
+  }
+  const host = `127.0.0.1:${server!.port}`
+  expect(await fetch(`${base()}/api/submit`, json({}, { origin: 'null' })).then(r => r.status)).toBe(403)
+  const empty = await rawSocket(server!.port, `GET /api/state HTTP/1.1\r\nHost:\r\nCookie: ${cookie()}\r\nConnection: close\r\n\r\n`)
+  expect(empty.startsWith('HTTP/1.1 403')).toBe(true)
+  for (const p of ['/API/state', '//api/state']) {
+    const out = await rawSocket(server!.port, `GET ${p} HTTP/1.1\r\nHost: ${host}\r\nCookie: ${cookie()}\r\nConnection: close\r\n\r\n`)
+    expect(out).not.toContain('"model"')
+    expect(out).not.toContain('200 OK\r\ncontent-type: application/json')
+  }
+})
+
+test('redirect keeps other query params and collapses leading slashes', async () => {
+  await start()
+  const r = await fetch(`${base()}/x?a=1&key=${server!.key}`, { redirect: 'manual' })
+  expect(r.status).toBe(302)
+  expect(r.headers.get('location')).toBe('/x?a=1')
+})
+
+test('shutdown: needs cookie and json, replies 202, then server is gone and runtime cleared', async () => {
+  await start()
+  await writeRuntime(folder, { pid: process.pid, port: server!.port, url: server!.url })
+  expect((await fetch(`${base()}/api/shutdown`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(403)
+  expect((await fetch(`${base()}/api/shutdown`, json({}, { origin: 'http://evil.example' }))).status).toBe(403)
+  expect((await fetch(`${base()}/api/shutdown`, { method: 'POST', headers: { cookie: cookie() } })).status).toBe(415)
+  expect((await fetch(`${base()}/api/shutdown`, json({}))).status).toBe(202)
+  await new Promise(r => setTimeout(r, 300))
+  await expect(fetch(`${base()}/api/state`)).rejects.toThrow()
+  await expect(fs.access(runtimePath(folder))).rejects.toThrow()
+})
+
+test('idle timeout clears the runtime file', async () => {
+  await start({ idleMinutes: 0.0005 })
+  await writeRuntime(folder, { pid: process.pid, port: server!.port, url: server!.url })
+  await fs.access(runtimePath(folder))
+  await new Promise(r => setTimeout(r, 500))
+  await expect(fs.access(runtimePath(folder))).rejects.toThrow()
+}, 10_000)
+
+test('runtime dir is private to the user', async () => {
+  await writeRuntime(folder, { pid: 1, port: 1, url: 'http://127.0.0.1:1/?key=x' })
+  const d = path.dirname(runtimePath(folder))
+  const st = await fs.lstat(d)
+  expect(st.isDirectory()).toBe(true)
+  expect(st.mode & 0o777).toBe(0o700)
+  expect((await fs.stat(runtimePath(folder))).mode & 0o777).toBe(0o600)
+  expect(d).not.toBe(path.join(os.tmpdir(), 'threatify'))
+  await fs.rm(runtimePath(folder), { force: true })
+})
+
 function cli(...args: string[]): Promise<{ code: number; stdout: string }> {
   return new Promise(resolve => {
     execFile('npx', ['tsx', CLI, ...args], { cwd: dir }, (e, stdout) => resolve({ code: e ? 1 : 0, stdout }))
@@ -200,8 +287,49 @@ test('CLI serve detached, idempotent, stop', async () => {
     const s = await cli('stop', folder)
     expect(JSON.parse(s.stdout)).toEqual({ status: 'stopped' })
     expect(await readRuntime(folder)).toBeNull()
-    expect(JSON.parse((await cli('stop', folder)).stdout)).toEqual({ status: 'stopped' })
+    for (let i = 0; i < 30; i++) { try { process.kill(info.pid, 0) } catch { break }; await new Promise(r => setTimeout(r, 100)) }
+    expect(() => process.kill(info.pid, 0)).toThrow()
+    expect(JSON.parse((await cli('stop', folder)).stdout)).toEqual({ status: 'not-running' })
   } finally {
     try { process.kill(info.pid, 'SIGKILL') } catch { /* already gone */ }
   }
 }, 40_000)
+
+
+test('CLI stop never signals a bystander pid when the server is not running', async () => {
+  const sleeper = spawn('sleep', ['60'], { stdio: 'ignore' })
+  try {
+    await writeRuntime(folder, { pid: sleeper.pid!, port: 1, url: 'http://127.0.0.1:1/?key=abc' })
+    expect(JSON.parse((await cli('stop', folder)).stdout)).toEqual({ status: 'not-running' })
+    expect(() => process.kill(sleeper.pid!, 0)).not.toThrow()
+    await expect(fs.access(runtimePath(folder))).rejects.toThrow()
+  } finally {
+    sleeper.kill('SIGKILL')
+  }
+}, 20_000)
+
+test('CLI concurrent serve gives one server', async () => {
+  const [a, b] = await Promise.all([cli('serve', folder), cli('serve', folder)])
+  try {
+    expect(a.code).toBe(0)
+    expect(b.code).toBe(0)
+    expect(JSON.parse(a.stdout).pid).toBe(JSON.parse(b.stdout).pid)
+    await expect(fs.access(runtimePath(folder).replace(/\.json$/, '.lock'))).rejects.toThrow()
+  } finally {
+    await cli('stop', folder)
+  }
+}, 40_000)
+
+test('CLI serve fails fast when the child cannot start', async () => {
+  const blocker = net.createServer()
+  await new Promise<void>(r => blocker.listen(0, '127.0.0.1', r))
+  const port = (blocker.address() as net.AddressInfo).port
+  try {
+    const t = Date.now()
+    const r = await cli('serve', folder, '--port', String(port))
+    expect(r.code).toBe(1)
+    expect(Date.now() - t).toBeLessThan(9000)
+  } finally {
+    blocker.close()
+  }
+}, 20_000)
