@@ -103,6 +103,7 @@ export function buildVisibleGraph(model: Model, state: LayoutState): VisibleGrap
     })
   }
 
+  const nodeBoundary = new Map(nodes.map(n => [n.id, n.boundary]))
   const edges: VisibleEdge[] = []
   const byPair = new Map<string, VisibleEdge>()
   for (const f of model.flows) {
@@ -111,8 +112,10 @@ export function buildVisibleGraph(model: Model, state: LayoutState): VisibleGrap
     if (!a || !b) continue
     const from = repOf(a)
     const to = repOf(b)
+    // Flows connect concrete elements, not C4 groups: a flow whose endpoint is an expanded
+    // group has no visible node and is dropped on purpose.
     if (!from || !to || from === to) continue
-    const crosses = boundariesCrossed(model, a.boundary, b.boundary)
+    const crosses = boundariesCrossed(model, nodeBoundary.get(from)!, nodeBoundary.get(to)!)
     const key = JSON.stringify([from, to])
     const existing = byPair.get(key)
     if (existing) {

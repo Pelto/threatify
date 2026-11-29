@@ -100,3 +100,27 @@ test('layout load/save and fallbacks', async () => {
   await fs.writeFile(path.join(dir, 'layout.yaml'), ': : [\n')
   expect(await loadLayout(dir, model)).toEqual(defaultLayoutState(model))
 })
+
+test('crossings follow the visible endpoint boundaries', () => {
+  const g = buildVisibleGraph(model, { expanded: [], nudges: {} })
+  expect(g.edges[0]!.crosses.sort()).toEqual(['aws-prod', 'internet'])
+  const m = structuredClone(model)
+  m.elements.find(e => e.id === 'api-gw')!.boundary = 'vpc'
+  const g2 = buildVisibleGraph(m, { expanded: [], nudges: {} })
+  expect(g2.nodes.find(n => n.id === 'orders-system')!.boundary).toBe('aws-prod')
+  expect(g2.edges[0]!.crosses.sort()).toEqual(['aws-prod', 'internet'])
+  const g3 = buildVisibleGraph(m, defaultLayoutState(m))
+  expect(g3.edges.find(e => e.id === 'f1')!.crosses.sort()).toEqual(['aws-prod', 'internet', 'vpc'])
+})
+
+test('flows to an expanded group are dropped; collapsed they map to the group', () => {
+  const m = structuredClone(model)
+  m.flows.push({ ...m.flows.find(f => f.id === 'f1')!, id: 'f9', to: 'orders-system' })
+  const g = buildVisibleGraph(m, defaultLayoutState(m))
+  expect(g.edges.some(e => e.flowIds.includes('f9'))).toBe(false)
+  expect(visibleIdFor(g, 'f9')).toBeUndefined()
+  const g2 = buildVisibleGraph(m, { expanded: [], nudges: {} })
+  expect(g2.edges).toHaveLength(1)
+  expect(g2.edges[0]!.flowIds).toEqual(['f1', 'f9'])
+  expect(visibleIdFor(g2, 'f9')).toBe('f1')
+})
