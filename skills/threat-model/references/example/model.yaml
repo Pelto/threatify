@@ -1,0 +1,287 @@
+version: 1
+title: Orders system
+scope:
+  request: Threat model the orders API, focusing on authentication and data exposure
+  interpretation: >-
+    The production orders system on AWS at container level, with attention on the
+    API gateway, its Lambda authorizer and the orders function.
+  focus:
+    - api-gw
+    - authorizer-fn
+    - orders-fn
+  level: container
+  environment: prod
+  date: 2026-11-29
+  repos:
+    - name: acme/orders-api
+      commit: 0123456789abcdef0123456789abcdef01234567
+  cloud:
+    - provider: aws
+      account: "123456789012"
+      region: eu-west-1
+boundaries:
+  - id: internet
+    name: Internet
+    kind: internet
+    evidence:
+      - kind: asserted
+        reason: The public internet is untrusted by definition
+  - id: aws-prod
+    name: AWS production account
+    kind: account
+    provider: aws
+    native: AWS account 123456789012
+    evidence:
+      - kind: resource
+        id: arn:aws:iam::123456789012:root
+        provider: aws
+  - id: vpc
+    name: Orders VPC
+    kind: network
+    parent: aws-prod
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/network.ts:12-30
+elements:
+  - id: mobile-app
+    name: Mobile app
+    kind: external
+    c4: container
+    boundary: internet
+    evidence:
+      - kind: asserted
+        reason: Customer-facing client, out of scope for code review
+        by: product team
+  - id: orders-system
+    name: Orders system
+    kind: process
+    c4: system
+    boundary: aws-prod
+    evidence:
+      - kind: file
+        ref: acme/orders-api/README.md:1-20
+  - id: api-gw
+    name: API Gateway
+    kind: process
+    tech: aws:apigateway:rest
+    c4: container
+    parent: orders-system
+    boundary: aws-prod
+    authCheckpoint: true
+    notable:
+      waf: "off"
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/api.ts:48
+      - kind: verified
+        method: aws-cli
+        description: No web ACL is associated with the prod stage
+        at: 2026-11-29T10:15:00Z
+        command: aws apigateway get-stage --rest-api-id abc123 --stage-name prod
+        account: "123456789012"
+        region: eu-west-1
+        profile: readonly
+        output: no webAclArn in response
+        attachment: attachments/get-stage.json
+        resource: arn:aws:apigateway:eu-west-1::/restapis/abc123/stages/prod
+  - id: authorizer-fn
+    name: Authorizer function
+    kind: process
+    tech: aws:lambda
+    c4: container
+    parent: orders-system
+    boundary: aws-prod
+    principal: authz-ro
+    authCheckpoint: true
+    notable:
+      resultsCacheTtl: "300"
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/api.ts:62-70
+  - id: orders-fn
+    name: Orders function
+    kind: process
+    tech: aws:lambda
+    c4: container
+    parent: orders-system
+    boundary: aws-prod
+    principal: orders-rw
+    evidence:
+      - kind: file
+        ref: acme/orders-api/src/orders/handler.ts:1-80
+  - id: orders-db
+    name: Orders database
+    kind: store
+    tech: aws:rds:postgres
+    c4: container
+    parent: orders-system
+    boundary: vpc
+    evidence:
+      - kind: resource
+        id: arn:aws:rds:eu-west-1:123456789012:db:orders
+        provider: aws
+  - id: receipts-bucket
+    name: Receipts bucket
+    kind: store
+    tech: aws:s3
+    c4: container
+    parent: orders-system
+    boundary: aws-prod
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/storage.ts:5-22
+flows:
+  - id: f1
+    from: mobile-app
+    to: api-gw
+    label: Order requests
+    protocol: HTTPS
+    data:
+      description: Customer name, address and order contents
+      classification: pii
+    authn: jwt
+    encrypted: true
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/api.ts:48
+  - id: f2
+    from: api-gw
+    to: authorizer-fn
+    label: Token check
+    protocol: invoke
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/api.ts:62-70
+  - id: f3
+    from: api-gw
+    to: orders-fn
+    label: Order handling
+    protocol: invoke
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/api.ts:75-90
+  - id: f4
+    from: orders-fn
+    to: orders-db
+    label: Read and write orders
+    protocol: SQL/TLS
+    data:
+      description: Order records with customer details
+      classification: pii
+    encrypted: true
+    evidence:
+      - kind: file
+        ref: acme/orders-api/src/orders/db.ts:10-34
+  - id: f5
+    from: orders-fn
+    to: receipts-bucket
+    label: Store receipts
+    protocol: PutObject
+    evidence:
+      - kind: file
+        ref: acme/orders-api/src/orders/receipts.ts:20-41
+principals:
+  - id: authz-ro
+    name: Authorizer role
+    provider: aws
+    kind: iam-role
+    trust:
+      - lambda.amazonaws.com
+    permissions:
+      - actions:
+          - ssm:GetParameter
+        resources:
+          - arn:aws:ssm:eu-west-1:123456789012:parameter/orders/jwt-key
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/iam.ts:8-25
+  - id: orders-rw
+    name: Orders function role
+    provider: aws
+    kind: iam-role
+    trust:
+      - lambda.amazonaws.com
+    permissions:
+      - actions:
+          - s3:PutObject
+        resources:
+          - arn:aws:s3:::acme-orders-receipts/*
+      - actions:
+          - rds-db:connect
+        resources:
+          - "*"
+        broad: true
+        note: Connect permission is not limited to the orders database user
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/iam.ts:30-58
+threats:
+  - id: T1
+    title: Authorizer cache lets a revoked token keep working
+    targets:
+      - authorizer-fn
+    stride:
+      - S
+      - E
+    checklistRef:
+      - aws.apigateway.authorizer-cache
+    narrative: >-
+      The authorizer caches its result for 300 seconds, keyed on the token. A
+      token that is revoked or a user that is disabled keeps access to every
+      route until the cache entry expires. An attacker holding a stolen token
+      gets up to five minutes of access after the owner reports it.
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/api.ts:66
+    likelihood: high
+    impact: high
+    status: open
+  - id: T2
+    title: Receipts bucket exposed publicly
+    targets:
+      - receipts-bucket
+    stride:
+      - I
+    narrative: >-
+      Receipts contain customer names and addresses. If the bucket allowed
+      public access, anyone could read them by guessing object keys.
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/storage.ts:5-22
+    existingControls:
+      - description: Block Public Access is enabled on the bucket
+        evidence:
+          - kind: verified
+            method: aws-cli
+            description: All four Block Public Access settings are true
+            at: 2026-11-29T10:20:00Z
+    likelihood: low
+    impact: high
+    status: mitigated
+  - id: T3
+    title: No rate limiting at the edge
+    targets:
+      - f1
+    stride:
+      - D
+    narrative: >-
+      The API stage has no WAF and no usage plan throttling. A single client can
+      flood the order endpoint and exhaust Lambda concurrency, which also takes
+      the authorizer down for legitimate users.
+    evidence:
+      - kind: file
+        ref: acme/orders-api/infra/api.ts:48
+    likelihood: med
+    impact: med
+    status: mitigate
+mitigations:
+  - id: M1
+    title: Add a WAF rate-based rule to the prod stage
+    threats:
+      - T3
+    targets:
+      - api-gw
+    description: Throttle abusive clients before they reach Lambda.
+    change: Associate a regional WAF web ACL with a rate-based rule to the prod stage in infra/api.ts.
+    priority: med
+    owner: platform team
