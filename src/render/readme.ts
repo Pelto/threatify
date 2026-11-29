@@ -16,9 +16,23 @@ function cell(s: string | undefined): string {
   return esc(s).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
 }
 
-const oneLine = (s: string): string => esc(s).replace(/\s*\r?\n\s*/g, ' ')
+const oneLine = (s: string): string =>
+  esc(s).replace(/\[/g, '\\[').replace(/\]/g, '\\]').replace(/\s*\r?\n\s*/g, ' ')
+
+/** Renders multi-line free text as a blockquote so line-start Markdown cannot alter the document structure. */
+const quote = (s: string): string =>
+  esc(s.trim()).split(/\r?\n/).map(l => (l ? `> ${l}` : '>')).join('\n')
+
+/** Inline code span that cannot be closed early by backticks or newlines inside the text. */
+function code(s: string): string {
+  const t = s.replace(/\s*\r?\n\s*/g, ' ')
+  const longest = Math.max(0, ...(t.match(/`+/g) ?? []).map(m => m.length))
+  const f = '`'.repeat(longest + 1)
+  return longest > 0 || t.startsWith(' ') || t.endsWith(' ') ? `${f} ${t} ${f}` : `${f}${t}${f}`
+}
 
 function table(header: string[], rows: string[][]): string {
+  if (!rows.length) return 'None.'
   const lines = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`]
   for (const r of rows) lines.push(`| ${r.join(' | ')} |`)
   return lines.join('\n')
@@ -36,15 +50,17 @@ function evidenceLine(model: Model, e: Evidence): string {
       const ref = parseFileRef(e.ref)
       if (!ref) return `\`code\` ${esc(e.ref)}`
       const repo = model.scope.repos.find(r => r.name === ref.repo)
-      const link = repo ? permalink(repo.remote, repo.commit, ref.path, ref.start, ref.end) : null
+      const safePath = ref.path.split('/').map(encodeURIComponent).join('/')
+      let link = repo ? permalink(repo.remote, repo.commit, safePath, ref.start, ref.end) : null
+      if (link && /[\s<>]/.test(link)) link = null
       const text = esc(e.ref).replace(/\[/g, '\\[').replace(/\]/g, '\\]')
       const dirty = repo?.dirty.includes(ref.path) ? ' (uncommitted)' : ''
-      return `\`code\` ${link ? `[${text}](${link})` : esc(e.ref)}${dirty}`
+      return `\`code\` ${link ? `[${text}](<${link}>)` : esc(e.ref)}${dirty}`
     }
     case 'resource':
-      return `\`resource\` \`${e.id}\``
+      return `\`resource\` ${code(e.id)}`
     case 'verified':
-      return `\`verified\` ${oneLine(e.method)}: ${oneLine(e.description)}${e.command ? ` \`${e.command}\`` : ''}`
+      return `\`verified\` ${oneLine(e.method)}: ${oneLine(e.description)}${e.command ? ` ${code(e.command)}` : ''}`
     case 'asserted':
       return `\`asserted\` ${oneLine(e.reason)}`
   }
@@ -63,7 +79,7 @@ const STATUS_GROUPS: [Threat['status'], string][] = [
 ]
 
 function renderThreat(model: Model, t: Threat): string {
-  const out = [`#### ${t.id} · ${oneLine(t.title)}`, '', esc(t.narrative.trim()), '']
+  const out = [`#### ${t.id} · ${oneLine(t.title)}`, '', quote(t.narrative), '']
   out.push(`STRIDE: ${t.stride.join(', ')}`, '')
   out.push(`Likelihood: ${t.likelihood} · Impact: ${t.impact} · Targets: ${t.targets.map(esc).join(', ')}`, '')
   if (t.rationale) out.push(`Rationale: ${oneLine(t.rationale)}`, '')
@@ -114,7 +130,7 @@ export function renderReadme(model: Model, rounds: RoundInfo[], opts: { diagramF
   })
 
   const sections: string[] = [`---\n${front}---`]
-  sections.push(`# ${oneLine(model.title)}`, esc(model.scope.interpretation.trim()), `![diagram](${opts.diagramFile})`)
+  sections.push(`# ${oneLine(model.title)}`, quote(model.scope.interpretation), `![diagram](${opts.diagramFile})`)
 
   const boundaryOf = new Map(model.elements.map(e => [e.id, e.boundary]))
   sections.push(
@@ -158,7 +174,7 @@ export function renderReadme(model: Model, rounds: RoundInfo[], opts: { diagramF
     if (!p.permissions.length) out.push('- None')
     for (const g of p.permissions) {
       const note = g.note ? ` — ${oneLine(g.note)}` : ''
-      out.push(`- ${g.broad ? '⚠ ' : ''}${g.actions.map(a => `\`${a}\``).join(', ')} on ${g.resources.map(r => `\`${r}\``).join(', ')}${note}`)
+      out.push(`- ${g.broad ? '⚠ ' : ''}${g.actions.map(code).join(', ')} on ${g.resources.map(code).join(', ')}${note}`)
     }
     sections.push(out.join('\n'))
   }

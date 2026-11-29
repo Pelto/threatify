@@ -73,7 +73,7 @@ test('permalink with remote, uncommitted marker', () => {
   m.scope.repos[0]!.dirty = ['infra/api.ts']
   const out = renderReadme(m, [], opts)
   expect(out).toContain(
-    '[acme/orders-api/infra/api.ts:66](https://github.com/acme/orders-api/blob/0123456789abcdef0123456789abcdef01234567/infra/api.ts#L66) (uncommitted)',
+    '[acme/orders-api/infra/api.ts:66](<https://github.com/acme/orders-api/blob/0123456789abcdef0123456789abcdef01234567/infra/api.ts#L66>) (uncommitted)',
   )
 })
 
@@ -132,4 +132,79 @@ test('corrections: accepted change, override, upheld pushback, rejected skipped'
   expect(out).toContain('Round 2 (override): Looks fine — user: I know it is on')
   expect(out).toContain('Round 2 (agent pushback upheld): WAF is there')
   expect(out).not.toContain('Rejected one')
+})
+
+test('link URL cannot break out of the link destination', () => {
+  const m = clone()
+  m.scope.repos[0]!.remote = 'git@github.com:acme/orders-api.git'
+  m.threats[0]!.evidence = [{ kind: 'file', ref: 'acme/orders-api/x) ![i](http://evil:3' }]
+  const out = renderReadme(m, [], opts)
+  expect(out).not.toContain('![i](http://evil')
+  expect(out).toContain('(<https://github.com/acme/orders-api/blob/')
+  expect(out).toContain('x)%20!%5Bi%5D(http%3A//evil#L3>')
+})
+
+test('whitespace or angle brackets in remote drop the link', () => {
+  const m = clone()
+  m.scope.repos[0]!.remote = 'https://github.com/acme/orders api.git'
+  const out = renderReadme(m, [], opts)
+  expect(out).not.toContain('](<')
+  expect(out).toContain('acme/orders-api/infra/api.ts:66')
+})
+
+test('code spans neutralise backticks and newlines', () => {
+  const m = clone()
+  m.threats[0]!.evidence = [{
+    kind: 'verified', method: 'cli', description: 'd', at: '2026-11-29T10:00:00Z',
+    command: 'echo `id` $(whoami)\nnext',
+  }]
+  const out = renderReadme(m, [], opts)
+  expect(out).toContain('`` echo `id` $(whoami) next ``')
+})
+
+test('multi-line free text stays inside a blockquote', () => {
+  const m = clone()
+  m.threats[0]!.narrative = 'first\n## Fake\n---\n- item'
+  const out = renderReadme(m, [], opts)
+  expect(out).toContain('> first\n> ## Fake\n> ---\n> - item')
+  expect(out.match(/^## /gm)).toHaveLength(7)
+})
+
+test('evidence kinds have distinct markers', () => {
+  const m = clone()
+  m.threats[0]!.evidence = [
+    { kind: 'verified', method: 'aws-cli', description: 'No WAF', at: '2026-11-29T10:00:00Z', command: 'aws x' },
+    { kind: 'asserted', reason: 'Told by team' },
+    { kind: 'resource', id: 'arn:aws:s3:::b' },
+  ]
+  const out = renderReadme(m, [], opts)
+  expect(out).toContain('- `verified` aws-cli: No WAF `aws x`')
+  expect(out).toContain('- `asserted` Told by team')
+  expect(out).toContain('- `resource` `arn:aws:s3:::b`')
+})
+
+test('uncommitted marker without a remote', () => {
+  const m = clone()
+  m.scope.repos[0]!.dirty = ['infra/api.ts']
+  const out = renderReadme(m, [], opts)
+  expect(out).toContain('`code` acme/orders-api/infra/api.ts:66 (uncommitted)')
+})
+
+test('mitigation targets are listed', () => {
+  const out = renderReadme(model, [], opts)
+  expect(out).toContain('— addresses T3 — targets api-gw — Throttle')
+})
+
+test('principals section carries the broad-grant warning', () => {
+  const out = renderReadme(model, [], opts)
+  const sec = out.slice(out.indexOf('## Principals'), out.indexOf('## Threats'))
+  expect(sec).toContain('- ⚠ `rds-db:connect` on `*`')
+  expect(sec.match(/⚠/g)).toHaveLength(1)
+})
+
+test('empty tables print None.', () => {
+  const m = clone()
+  m.flows = []
+  const out = renderReadme(m, [], opts)
+  expect(out).toMatch(/## Flows\n\nNone\./)
 })
