@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { resolveRepoPath, type Config } from '../config/config.js'
+import { resolveRepo, type Config } from '../config/config.js'
 import { parseFileRef } from './fileref.js'
 import { hasCommit, isGitWorkTree, showFile } from './git.js'
 import type { Issue } from './issues.js'
@@ -39,6 +39,18 @@ async function exists(p: string): Promise<boolean> {
 }
 
 export async function checkEvidence(model: Model, folder: string, root: string, config: Config): Promise<Issue[]> {
+  return checkEvidenceLists(model, folder, root, config, [])
+}
+
+/** Checks every evidence list in the model, plus `extra` lists (e.g. pushback evidence) under their own path prefixes. */
+export async function checkEvidenceLists(
+  model: Model,
+  folder: string,
+  root: string,
+  config: Config,
+  extra: { prefix: string; list: Evidence[] }[],
+  includeModel = true,
+): Promise<Issue[]> {
   const issues: Issue[] = []
   const push = (level: Issue['level'], code: string, p: string, message: string): void => {
     issues.push({ level, code, path: p, message })
@@ -50,11 +62,11 @@ export async function checkEvidence(model: Model, folder: string, root: string, 
       if (!ref) return push('error', 'bad-file-ref', p, `"${ev.ref}" is not a valid file reference (org/repo/path:42 or :42-58)`)
       const snap = model.scope.repos.find(r => r.name === ref.repo)
       if (!snap) return push('error', 'repo-not-in-scope', p, `repo ${ref.repo} is not listed in scope.repos`)
-      const repoPath = resolveRepoPath(ref.repo, root, config, snap)
+      const repoPath = await resolveRepo(ref.repo, root, config, snap)
       if (!repoPath || !(await isDir(repoPath)) || !(await isGitWorkTree(repoPath))) {
         return push('warning', 'unverifiable', p, `no local git checkout for ${ref.repo}; ${ev.ref} not verified`)
       }
-      const dirty = snap.dirty.includes(ref.path)
+      const dirty = snap.dirty.some(d => (d.endsWith('/') ? ref.path.startsWith(d) : d === ref.path))
       let content: string | null
       if (dirty) {
         push('warning', 'dirty-evidence', p, `${ref.path} had uncommitted changes when the model was made; checked against the working tree`)
@@ -92,13 +104,18 @@ export async function checkEvidence(model: Model, folder: string, root: string, 
     for (const [i, ev] of list.entries()) await checkOne(ev, `${prefix}.evidence.${i}`)
   }
 
-  for (const b of model.boundaries) await checkList(`boundaries.${b.id}`, b.evidence)
-  for (const e of model.elements) await checkList(`elements.${e.id}`, e.evidence)
-  for (const f of model.flows) await checkList(`flows.${f.id}`, f.evidence)
-  for (const pr of model.principals) await checkList(`principals.${pr.id}`, pr.evidence)
-  for (const t of model.threats) {
-    await checkList(`threats.${t.id}`, t.evidence)
-    for (const [i, c] of t.existingControls.entries()) await checkList(`threats.${t.id}.existingControls.${i}`, c.evidence)
-  }
+  if (includeModel) await checkModelLists()
+  for (const x of extra) await checkList(x.prefix, x.list)
   return issues
+
+  async function checkModelLists(): Promise<void> {
+    for (const b of model.boundaries) await checkList(`boundaries.${b.id}`, b.evidence)
+    for (const e of model.elements) await checkList(`elements.${e.id}`, e.evidence)
+    for (const f of model.flows) await checkList(`flows.${f.id}`, f.evidence)
+    for (const pr of model.principals) await checkList(`principals.${pr.id}`, pr.evidence)
+    for (const t of model.threats) {
+      await checkList(`threats.${t.id}`, t.evidence)
+      for (const [i, c] of t.existingControls.entries()) await checkList(`threats.${t.id}.existingControls.${i}`, c.evidence)
+    }
+  }
 }

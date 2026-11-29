@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { Command } from 'commander'
+import { cookieName } from '../../server/guard.js'
 import { clearRuntime, keyOf, readRuntimeFile } from '../../server/runtime.js'
 
 export function register(program: Command): void {
@@ -15,7 +16,7 @@ export function register(program: Command): void {
         try {
           const res = await fetch(`http://127.0.0.1:${info.port}/api/shutdown`, {
             method: 'POST',
-            headers: { cookie: `tf_key=${key}`, 'content-type': 'application/json' },
+            headers: { cookie: `${cookieName(info.port)}=${key}`, 'content-type': 'application/json' },
             body: '{}',
             signal: AbortSignal.timeout(3000),
           })

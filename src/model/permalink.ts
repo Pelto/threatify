@@ -3,7 +3,7 @@ const REMOTE_PATTERNS = [
   /^(?:https?|ssh|git):\/\/(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?\/(.+)$/, // https://host/org/repo, ssh://git@host/org/repo
 ]
 
-function parseRemote(remote: string): { host: string; repoPath: string } | null {
+export function parseRemote(remote: string): { host: string; repoPath: string } | null {
   for (const re of REMOTE_PATTERNS) {
     const m = re.exec(remote.trim())
     if (!m) continue
@@ -13,6 +13,9 @@ function parseRemote(remote: string): { host: string; repoPath: string } | null 
   }
   return null
 }
+
+/** `org/repo` path of a remote URL, if it parses. */
+export const remoteRepoName = (remote: string): string | undefined => parseRemote(remote)?.repoPath
 
 /** Builds a GitHub/GitLab permalink to a line range, or null for unknown forges. */
 export function permalink(

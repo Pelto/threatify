@@ -103,7 +103,7 @@ export function App() {
             {comments.error && <p className="banner-error" role="alert">{comments.error}</p>}
             {comments.issues.map((i, n) => <p key={n} className="banner-error">{i.message}</p>)}
           </Section>
-          {proposal.open && (
+          {proposal.open && current.stage !== 'done' && (
             <Section title="Agent proposes">
               {proposal.preview && !proposal.preview.ok && <p className="banner-error" role="alert">Preview failed, showing the current model: {proposal.preview.issues.map(i => i.message).join('; ')}</p>}
               {proposal.error && <p className="banner-error" role="alert">{proposal.error}</p>}

@@ -11,7 +11,7 @@ You produce a snapshot threat model of what exists now, as a folder of plain fil
 
 Call it as `<skill dir>/../../bin/threatify`, where `<skill dir>` is the "Base directory for this skill" path you were given when this skill loaded. Resolve it to an absolute path once and reuse it. Below, `threatify` means that path.
 
-- The first call builds the package (`npm ci` and `npm run build`, progress on stderr). It may take a minute. Node 22 or newer is required. Do not interrupt it.
+- The first call builds the package (`npm ci` and `npm run build`, progress on stderr). It may take several minutes. Node 22 or newer is required. Do not interrupt it. Run `threatify --help` once first, with a long Bash tool timeout (10 minutes, `timeout: 600000`), so the build finishes before you rely on the CLI.
 - Exit codes: `0` ok, `1` errors (read the output and fix), `2` `await-review` timed out.
 - `<folder>` below is the model folder, e.g. `security/threat-models/2026-11-29-orders-api`.
 
@@ -29,7 +29,7 @@ Call it as `<skill dir>/../../bin/threatify`, where `<skill dir>` is the "Base d
 
 Read these before you start. They are what separates a useful model from noise.
 
-1. **Evidence on everything.** Every boundary, element, flow, principal, threat and existing control has at least one evidence entry, of one of four kinds: `file`, `resource`, `verified`, `asserted`. Formats and examples are in `references/schema.md`. `file` refs are `org/repo/path:line` or `org/repo/path:start-end`, and `org/repo` must be in `scope.repos` with a commit.
+1. **Evidence on everything.** Every boundary, element, flow, principal, threat and existing control has at least one evidence entry, of one of four kinds: `file`, `resource`, `verified`, `asserted`. Formats and examples are in `references/schema.md`. `file` refs are `org/repo/path:line` or `org/repo/path:start-end`, and `org/repo` must be in `scope.repos` with a commit. Repo names are exactly `org/repo` (two parts): GitLab subgroups are not supported yet.
 2. **Never invent evidence.** Cite a file and line only after you read that line at the snapshot commit. Record a `verified` entry only for a check you actually ran or the user actually did. If you cannot back a claim, ask the user and record `asserted` with their reason.
 3. **Validate after every write.** Run `threatify validate <folder>` after every write to `model.yaml` or a proposal. Fix all errors before continuing. Treat `possible-secret` warnings as errors.
 4. **Edit `model.yaml` directly only for the first draft.** After that, all changes go through a proposal: write `review/round-NN/proposal.yaml` for the pending round, then run `validate` (it also checks the pending proposal). Never touch `README.md` or `diagram.svg`. They are generated.
@@ -57,11 +57,11 @@ Work through these in order. Stages can be revisited.
 ### 2. Discover and draft
 
 - [ ] **Establish the sources.** Ask which apply: this repo, other repos, things set up manually (no code), or a mix. Any of these is fine, and `scope.repos` may be empty for a manual model. Repos come from `threatify.yaml`, from the request, and from references you find in code (see `references/discovery.md`, "Cross-repo signals"). For a repo you don't know the path of, ask the user for its local path.
-- [ ] **Record each repo.** For every repo you will cite: `git -C <path> rev-parse HEAD` for `commit`, `git -C <path> remote get-url origin` for `remote`, and `git -C <path> status --porcelain` for `dirty` (list the dirty files). Put them in `scope.repos` with `name: org/repo`.
+- [ ] **Record each repo.** For every repo you will cite: `git -C <path> rev-parse HEAD` for `commit`, `git -C <path> remote get-url origin` for `remote`, and `git -C <path> status --porcelain` for `dirty` (list the dirty files). Put them in `scope.repos` with `name: org/repo`, which is exactly the two-part `org/repo` form (GitLab subgroups such as `group/sub/repo` are not supported yet). Also record `path` for every repo: the repo root, absolute or relative to the models root. Without it, `validate` cannot verify that repo's file evidence. Add the other repos' paths to `threatify.local.yaml` too.
 - [ ] **Read the IaC first, then the application code.** Use `references/discovery.md` for where things live per stack, and to resolve the chosen environment's config. Cover boundaries (account, region, network, subnet, perimeter), elements, flows, principals (trust and permissions), auth checkpoints and notable config.
 - [ ] **Verify against the cloud** where something is not in IaC, may have drifted, or is security-relevant enough to confirm. Follow rule 8. Record `verified` and `resource` evidence, and fill `scope.cloud`.
 - [ ] **Write `<folder>/model.yaml`** with evidence on everything, using `references/schema.md`. `references/example/model.yaml` is a complete worked example (API Gateway, custom authorizer, Lambda, DynamoDB, S3). Keys in schema order. Flows connect concrete elements, not C4 group elements.
-- [ ] Run `threatify validate <folder>` and fix errors until it is clean. Warnings: investigate each. `unverifiable` means the repo is not cloned locally and is acceptable.
+- [ ] Run `threatify validate <folder>` and fix errors until it is clean. Warnings: investigate each. `unverifiable` means the repo is not cloned locally and is acceptable, but if `validate` reports many of them, set `path` on each repo in `scope.repos` (or in `threatify.local.yaml`) so they get verified.
 
 ### 3. Open the workspace
 
@@ -72,7 +72,7 @@ Work through these in order. Stages can be revisited.
 
 Repeat until the user moves to Threats:
 
-- [ ] Run `threatify await-review <folder> --timeout 540`. If your harness supports background commands that notify on exit, you may run it in the background instead and wait for the notification. See "Reading a submission" below.
+- [ ] Run `threatify await-review <folder> --timeout 540` with a Bash tool timeout above 540 seconds (for example `timeout: 590000`), or run it in the background if your harness supports background commands that notify on exit, and wait for the notification. See "Reading a submission" below.
 - [ ] Handle the submission (below). A `comments` round gets a proposal. Every submitted round gets a `proposal.yaml`, including stage changes (steps 5, 7 and 8).
 - [ ] Write `<folder>/review/round-NN/proposal.yaml`, where `NN` is the `round` number from the submission, zero padded (`round: 2` is `round-02`). Format in `references/schema.md`, "Proposals".
 - [ ] Run `threatify validate <folder>`. Fix errors in the proposal.
@@ -103,7 +103,15 @@ You enter this stage on a `stage-change` submission with `toStage: "mitigations"
 
 You get a `stage-change` submission with `toStage: "done"`. Like every round, it gets a proposal.
 
-- [ ] Write `<folder>/review/round-NN/proposal.yaml` with `items: []` and a short `message` (for example "Review complete, rendering the final document"). This is required: it releases the page from the waiting state. Write it before `render`.
+- [ ] Write `<folder>/review/round-NN/proposal.yaml` as the empty proposal: `round: <NN>`, a short `message`, and `items: []`. For example:
+
+  ```yaml
+  round: 4
+  message: Review complete, rendering the final document
+  items: []
+  ```
+
+  This is required: it releases the page from the waiting state. Write it before `render`.
 - [ ] Run `threatify validate <folder>`. Fix any errors with the user. `render` refuses to run while the model has errors, because it validates the model.
 - [ ] Run `threatify render <folder>`. It writes `README.md` and `diagram.svg`.
 - [ ] Run `threatify stop <folder>`.

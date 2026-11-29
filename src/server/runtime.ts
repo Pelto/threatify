@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { cookieName } from './guard.js'
 
 export type RuntimeInfo = { pid: number; port: number; url: string }
 
@@ -67,8 +68,8 @@ export async function readRuntime(folder: string): Promise<RuntimeInfo | null> {
   const key = info ? keyOf(info) : null
   if (!info || !key) return null
   try {
-    const res = await fetch(`http://127.0.0.1:${info.port}/api/state`, {
-      headers: { cookie: `tf_key=${key}` },
+    const res = await fetch(`http://127.0.0.1:${info.port}/api/ping`, {
+      headers: { cookie: `${cookieName(info.port)}=${key}` },
       signal: AbortSignal.timeout(PING_TIMEOUT_MS),
     })
     await res.arrayBuffer()

@@ -87,3 +87,14 @@ test('highlight and selection classes style edge lines and arrowheads', () => {
 test('store hit rect is clickable', () => {
   expect(renderSvg(d)).toContain('pointer-events="all"')
 })
+
+test('strips control characters, lone CR and line/paragraph separators', () => {
+  const evil = structuredClone(d)
+  evil.nodes[0]!.label = 'a\u0001b\u0008c\rd\u2028e\u2029f\u007fg\u0085h'
+  const svg = renderSvg(evil)
+  // eslint-disable-next-line no-control-regex
+  expect(svg).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/)
+  expect(svg).toContain('abcdefgh')
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  expect(doc.querySelector('parsererror')).toBeNull()
+})

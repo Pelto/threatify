@@ -4,10 +4,11 @@ import { permalink } from '../model/permalink.js'
 import type { Evidence, Model, Threat } from '../model/schema.js'
 import type { RoundInfo } from '../review/store.js'
 import { boundariesCrossed } from './graph.js'
+import { stripControl } from './sanitize.js'
 
 /** Escapes characters that could inject HTML or break inline Markdown text. */
 function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return stripControl(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 /** Escapes text for a single-line Markdown table cell. */
@@ -25,7 +26,7 @@ const quote = (s: string): string =>
 
 /** Inline code span that cannot be closed early by backticks or newlines inside the text. */
 function code(s: string): string {
-  const t = s.replace(/\s*\r?\n\s*/g, ' ')
+  const t = stripControl(s).replace(/\s*\n\s*/g, ' ')
   const longest = Math.max(0, ...(t.match(/`+/g) ?? []).map(m => m.length))
   const f = '`'.repeat(longest + 1)
   return longest > 0 || t.startsWith(' ') || t.endsWith(' ') ? `${f} ${t} ${f}` : `${f}${t}${f}`

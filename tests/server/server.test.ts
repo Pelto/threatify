@@ -37,7 +37,7 @@ async function start(opts: { webRoot?: string; idleMinutes?: number } = {}) {
   return server
 }
 const base = () => `http://127.0.0.1:${server!.port}`
-const cookie = () => `tf_key=${server!.key}`
+const cookie = () => `tf_key_${server!.port}=${server!.key}`
 const json = (body: unknown, extra: Record<string, string> = {}) => ({
   method: 'POST',
   headers: { 'content-type': 'application/json', cookie: cookie(), ...extra },
@@ -62,7 +62,7 @@ test('auth: 403 without cookie, key exchanged for cookie via 302', async () => {
   expect(r.status).toBe(302)
   expect(r.headers.get('location')).toBe('/')
   const sc = r.headers.get('set-cookie')!
-  expect(sc).toContain(`tf_key=${server!.key}`)
+  expect(sc).toContain(`tf_key_${server!.port}=${server!.key}`)
   expect(sc).toContain('HttpOnly')
   expect(sc).toContain('SameSite=Strict')
   expect((await fetch(`${base()}/?key=wrong`, { redirect: 'manual' })).status).toBe(403)
@@ -341,3 +341,22 @@ test('uses the same default port for the same folder across restarts', async () 
   server = await startServer({ folder, webRoot: path.join(dir, 'nope') })
   expect(server.port).toBe(port)
 })
+
+test('ping: cheap, authenticated, and the cookie name is per port', async () => {
+  await start()
+  expect((await fetch(`${base()}/api/ping`)).status).toBe(403)
+  expect((await fetch(`${base()}/api/ping`, { headers: { cookie: `tf_key=${server!.key}` } })).status).toBe(403)
+  const r = await fetch(`${base()}/api/ping`, { headers: { cookie: cookie() } })
+  expect(r.status).toBe(200)
+  expect(await r.json()).toEqual({ ok: true })
+})
+
+test('idle shutdown is skipped while a websocket client is connected', async () => {
+  await start({ idleMinutes: 0.0005 })
+  const ws = await openWs({ cookie: cookie() })
+  await new Promise(r => setTimeout(r, 600))
+  expect((await fetch(`${base()}/api/ping`, { headers: { cookie: cookie() } })).status).toBe(200)
+  ws.close()
+  await new Promise(r => setTimeout(r, 600))
+  await expect(fetch(`${base()}/api/ping`)).rejects.toThrow()
+}, 10_000)

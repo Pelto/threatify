@@ -1,6 +1,7 @@
 import type { Model } from '../model/schema.js'
 import { visibleIdFor, type VisibleGraph } from './graph.js'
 import type { PositionedDiagram } from './layout.js'
+import { stripControl } from './sanitize.js'
 
 export type Severity = 'high' | 'med' | 'low' | 'ok'
 export type Badge = { target: string; text: string; severity: Severity }
@@ -34,7 +35,7 @@ export function threatBadges(model: Model, graph: VisibleGraph): Badge[] {
 }
 
 const esc = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+  stripControl(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 const n = (v: number) => Math.round(v * 10) / 10
 
 export const STYLE = `

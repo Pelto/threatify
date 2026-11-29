@@ -132,3 +132,9 @@ items:
   expect(out.round).toBe(2)
   expect(out.previousDecisions).toEqual(d.decisions)
 }, 60000)
+
+test('validate summarises many unverifiable file refs with a hint; --json stays plain', async () => {
+  const out = await run(dir, 'validate', EX)
+  expect(out.stdout).toMatch(/\d+ file reference\(s\) could not be verified.*scope\.repos.*threatify\.local\.yaml/s)
+  expect(JSON.parse((await run(dir, 'validate', EX, '--json')).stdout).every((i: { code: string }) => i.code !== 'unverifiable-summary')).toBe(true)
+})

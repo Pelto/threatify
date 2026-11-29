@@ -1,7 +1,8 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 
-export const COOKIE = 'tf_key'
+/** One cookie name per port, so servers on different ports of 127.0.0.1 do not overwrite each other's key. */
+export const cookieName = (port: number): string => `tf_key_${port}`
 
 export function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a)
@@ -29,7 +30,7 @@ export function createGuard(port: number, key: string) {
       if (req.method === 'GET' && !upgrade) return true
       return origins.has(origin)
     },
-    hasCookie: (req: IncomingMessage) => safeEqual(cookieValue(req, COOKIE) ?? '', key),
+    hasCookie: (req: IncomingMessage) => safeEqual(cookieValue(req, cookieName(port)) ?? '', key),
     keyOk: (candidate: string | null) => candidate !== null && safeEqual(candidate, key),
   }
 }

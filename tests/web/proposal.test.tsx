@@ -61,6 +61,15 @@ describe('ProposalView', () => {
     expect(screen.queryByRole('button', { name: /submit decisions/i })).toBeNull()
   })
 
+  it('an empty proposal shows its message and an Acknowledge button that submits empty decisions', () => {
+    const onSubmit = vi.fn()
+    render(<ProposalView proposal={{ round: 3, message: 'Review complete', items: [] }} onSubmit={onSubmit} />)
+    expect(screen.getByText('Review complete')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /submit decisions/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /acknowledge/i }))
+    expect(onSubmit).toHaveBeenCalledWith([])
+  })
+
   it('renders readable op lines with the old value from the model', async () => {
     const m = await model()
     render(<ProposalView proposal={proposal} model={m} onSubmit={() => {}} />)

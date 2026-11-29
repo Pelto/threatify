@@ -14,6 +14,13 @@ export function register(program: Command): void {
       else {
         for (const i of issues) console.log(`${i.level} ${i.code} ${i.path}: ${i.message}`)
         const errors = issues.filter(i => i.level === 'error').length
+        const unverifiable = issues.filter(i => i.code === 'unverifiable').length
+        if (unverifiable > 3) {
+          console.log(
+            `note: ${unverifiable} file reference(s) could not be verified because no local checkout was found. ` +
+              'Record each repo\'s `path` in scope.repos (absolute, or relative to the models root), or add its path to threatify.local.yaml, then validate again.',
+          )
+        }
         console.log(`${errors} error(s), ${issues.length - errors} warning(s)`)
       }
       if (hasErrors(issues)) process.exitCode = 1

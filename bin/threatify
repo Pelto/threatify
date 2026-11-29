@@ -29,7 +29,7 @@ stale() {
 
 build() {
   echo "threatify: building (first run, this can take a minute)..." >&2
-  if ! (cd "$ROOT" && npm ci --silent && npm run build --silent) >&2; then
+  if ! (cd "$ROOT" && npm ci --include=dev --silent && npm run build --silent) >&2; then
     rm -f "$ENTRY"
     echo "threatify: build failed (see output above). Fix the problem and run again." >&2
     return 1
@@ -41,8 +41,19 @@ if stale; then
   have_lock=0
   while :; do
     if mkdir "$LOCK" 2>/dev/null; then
+      echo "$$" > "$LOCK/pid"
       have_lock=1
       break
+    fi
+    if [ ! -d "$LOCK" ]; then
+      echo "threatify: cannot create the build lock $LOCK (check that $ROOT is writable)." >&2
+      exit 1
+    fi
+    # a lock whose owner died (kill -0 fails) is stale: take it over
+    owner="$(cat "$LOCK/pid" 2>/dev/null || true)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+      rm -rf "$LOCK"
+      continue
     fi
     # another run is building: wait for it (up to 5 minutes), then re-check freshness
     if [ "$waited" -ge 300 ]; then
@@ -55,10 +66,10 @@ if stale; then
     stale || break
   done
   if [ "$have_lock" -eq 1 ]; then
-    trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+    trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
     # re-check: a concurrent run may have finished the build while we waited for the lock
     if stale; then build || exit 1; fi
-    rmdir "$LOCK" 2>/dev/null || true
+    rm -rf "$LOCK" 2>/dev/null || true
     trap - EXIT
   fi
   if stale; then

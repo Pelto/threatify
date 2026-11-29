@@ -37,6 +37,15 @@ export function ProposalView({ proposal, issues = [], model, onSubmit, onChange 
   const acceptAll = () =>
     apply({ ...decided, ...Object.fromEntries(proposal.items.filter(i => i.kind === 'change').map(i => [i.id, { item: i.id, decision: 'accept' } as Decision])) })
 
+  if (proposal.items.length === 0) {
+    return (
+      <div className="proposal">
+        {proposal.message && <p>{proposal.message}</p>}
+        <button type="button" className="primary" onClick={() => onSubmit([])}>Acknowledge</button>
+      </div>
+    )
+  }
+
   return (
     <div className="proposal">
       {proposal.message && <p>{proposal.message}</p>}

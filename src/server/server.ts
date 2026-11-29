@@ -6,7 +6,7 @@ import type { Socket } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { COOKIE, createGuard } from './guard.js'
+import { cookieName, createGuard } from './guard.js'
 import { handleApi, send } from './routes.js'
 import { clearRuntime } from './runtime.js'
 
@@ -88,13 +88,17 @@ export async function startServer(opts: ServerOpts): Promise<RunningServer> {
       lastActivity = Date.now()
       url.searchParams.delete('key')
       res.writeHead(302, {
-        'set-cookie': `${COOKIE}=${key}; HttpOnly; SameSite=Strict; Path=/`,
+        'set-cookie': `${cookieName(port)}=${key}; HttpOnly; SameSite=Strict; Path=/`,
         location: url.pathname.replace(/^\/+/, '/') + url.search,
       }).end()
       return
     }
     if (!guard.hasCookie(req)) return send(res, 403, { error: 'forbidden' })
     lastActivity = Date.now()
+    if (url.pathname === '/api/ping' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end('{"ok":true}')
+      return
+    }
     if (url.pathname === '/api/shutdown') {
       if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' })
       if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'content-type must be application/json' })
@@ -182,6 +186,7 @@ export async function startServer(opts: ServerOpts): Promise<RunningServer> {
   })())
 
   const idleTimer = setInterval(() => {
+    if (wss.clients.size > 0) return // an open page counts as activity
     if (Date.now() - lastActivity >= idleMs) void close().then(() => clearRuntime(folder))
   }, Math.min(60_000, Math.max(50, idleMs / 2)))
   idleTimer.unref()

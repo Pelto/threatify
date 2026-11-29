@@ -3,7 +3,26 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 
+let execCount = 0
+const cache = new Map<string, Promise<unknown>>()
+
+/** Number of git processes spawned so far (for tests). */
+export const gitExecCount = (): number => execCount
+export const clearGitCache = (): void => cache.clear()
+
+/** Caches immutable (commit-addressed) results by the full tuple; never use for working-tree reads. */
+function cached<T>(key: string[], fn: () => Promise<T>): Promise<T> {
+  const k = JSON.stringify(key)
+  let hit = cache.get(k) as Promise<T> | undefined
+  if (!hit) {
+    hit = fn()
+    cache.set(k, hit)
+  }
+  return hit
+}
+
 async function git(repoPath: string, args: string[]): Promise<string> {
+  execCount++
   const { stdout } = await exec('git', ['-C', repoPath, ...args], { maxBuffer: 64 * 1024 * 1024 })
   return stdout
 }
@@ -16,21 +35,37 @@ export async function isGitWorkTree(repoPath: string): Promise<boolean> {
   }
 }
 
-export async function hasCommit(repoPath: string, sha: string): Promise<boolean> {
-  try {
-    await git(repoPath, ['cat-file', '-e', `${sha}^{commit}`])
-    return true
-  } catch {
-    return false
-  }
+export function hasCommit(repoPath: string, sha: string): Promise<boolean> {
+  return cached(['hasCommit', repoPath, sha], async () => {
+    try {
+      await git(repoPath, ['cat-file', '-e', `${sha}^{commit}`])
+      return true
+    } catch {
+      return false
+    }
+  }).then(found => {
+    if (!found) cache.delete(JSON.stringify(['hasCommit', repoPath, sha])) // a missing commit may arrive after a fetch
+    return found
+  })
 }
 
 /** File content at a commit, or null if it cannot be read. */
-export async function showFile(repoPath: string, sha: string, file: string): Promise<string | null> {
+export function showFile(repoPath: string, sha: string, file: string): Promise<string | null> {
+  return cached(['showFile', repoPath, sha, file], async () => {
+    try {
+      return await git(repoPath, ['show', `${sha}:${file}`])
+    } catch {
+      return null
+    }
+  })
+}
+
+/** `git remote get-url origin`, or undefined. */
+export async function originUrl(repoPath: string): Promise<string | undefined> {
   try {
-    return await git(repoPath, ['show', `${sha}:${file}`])
+    return (await git(repoPath, ['remote', 'get-url', 'origin'])).trim() || undefined
   } catch {
-    return null
+    return undefined
   }
 }
 

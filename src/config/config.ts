@@ -2,6 +2,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse } from 'yaml'
 import { z } from 'zod'
+import { originUrl } from '../model/git.js'
+import { remoteRepoName } from '../model/permalink.js'
 import type { RepoSnapshot } from '../model/schema.js'
 
 export type Config = {
@@ -97,4 +99,22 @@ export function resolveRepoPath(
 ): string | undefined {
   const p = config.repos.find(r => r.name === name)?.path ?? snapshot?.path
   return p === undefined ? undefined : path.resolve(root, p)
+}
+
+/**
+ * Like resolveRepoPath, but when nothing is configured, falls back to the models root itself if it is the named repo:
+ * its `origin` remote is `org/repo`, or (no usable remote) its directory name equals the repo part of the name.
+ */
+export async function resolveRepo(
+  name: string,
+  root: string,
+  config: Config,
+  snapshot?: RepoSnapshot,
+): Promise<string | undefined> {
+  const configured = resolveRepoPath(name, root, config, snapshot)
+  if (configured !== undefined) return configured
+  const remote = await originUrl(root)
+  const fromRemote = remote ? remoteRepoName(remote) : undefined
+  if (fromRemote !== undefined) return fromRemote === name ? root : undefined
+  return path.basename(root) === name.split('/').pop() ? root : undefined
 }

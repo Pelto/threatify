@@ -208,3 +208,14 @@ test('empty tables print None.', () => {
   const out = renderReadme(m, [], opts)
   expect(out).toMatch(/## Flows\n\nNone\./)
 })
+
+test('strips control characters, lone CR and U+2028/2029 from free text', () => {
+  const m = clone()
+  m.threats[0]!.title = 'x\u0001y\rz\u2028w\u2029v\u0000u'
+  m.elements[2]!.name = 'n\u001bm\u007fk'
+  const out = renderReadme(m, [], opts)
+  // eslint-disable-next-line no-control-regex
+  expect(out).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\r]/)
+  expect(out).toContain('#### T1 · xyzwvu')
+  expect(out).toContain('nmk')
+})

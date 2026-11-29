@@ -136,3 +136,36 @@ describe('checkEvidence', () => {
     expect((await run(withEvidence(base, verified({ output: 'AKIAABCDEFGHIJKLMNOP' })))).length).toBe(1)
   })
 })
+
+describe('checkEvidence extras', () => {
+  it('treats a dirty entry ending in / as a directory prefix', async () => {
+    await fs.appendFile(path.join(repo, 'infra/api.ts'), 'extra\n'.repeat(5))
+    base.scope.repos[0]!.dirty = ['infra/']
+    const issues = await run(withEvidence(base, file('acme/orders-api/infra/api.ts:63')))
+    expect(issues.map(i => i.code)).toEqual(['dirty-evidence'])
+  })
+
+  it('resolves refs against a models root that is itself the repo (matched by origin remote), without config', async () => {
+    git(repo, 'remote', 'add', 'origin', 'git@github.com:acme/orders-api.git')
+    config.repos = []
+    const issues = await checkEvidence(withEvidence(base, file('acme/orders-api/infra/api.ts:48')), folder, repo, config)
+    expect(issues).toEqual([])
+    const over = await checkEvidence(withEvidence(base, file('acme/orders-api/infra/api.ts:61')), folder, repo, config)
+    expect(over.map(i => i.code)).toEqual(['line-out-of-range'])
+  })
+
+  it('falls back to the models root directory name when there is no remote', async () => {
+    config.repos = []
+    const issues = await checkEvidence(withEvidence(base, file('acme/orders-api/infra/api.ts:48')), folder, repo, config)
+    expect(issues).toEqual([])
+    const other = await checkEvidence(withEvidence(base, file('acme/orders-api/infra/api.ts:48')), folder, path.join(tmp, 'model'), config)
+    expect(other[0]).toMatchObject({ code: 'unverifiable' })
+  })
+
+  it('does not match a root whose remote names a different repo', async () => {
+    git(repo, 'remote', 'add', 'origin', 'git@github.com:acme/other.git')
+    config.repos = []
+    const issues = await checkEvidence(withEvidence(base, file('acme/orders-api/infra/api.ts:48')), folder, repo, config)
+    expect(issues[0]).toMatchObject({ code: 'unverifiable' })
+  })
+})
