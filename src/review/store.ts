@@ -60,6 +60,23 @@ export type RoundInfo = {
 }
 export type Status = 'drafting' | 'agent-working' | 'awaiting-decisions' | 'awaiting-user'
 
+const DraftEntrySchema = z.strictObject({
+  at: z.string().min(1),
+  message: z.string().min(1),
+  /** Model ids the finding added or touched; the page highlights them. */
+  ids: z.array(z.string().min(1)).optional(),
+})
+export type DraftEntry = z.infer<typeof DraftEntrySchema>
+
+const DraftSchema = z.strictObject({
+  startedAt: z.string().min(1),
+  /** Set once the agent declares the first draft complete; review can start only then. */
+  done: z.boolean(),
+  entries: z.array(DraftEntrySchema),
+})
+/** The agent's running log of findings while it drafts the first model (review/draft.json). */
+export type Draft = z.infer<typeof DraftSchema>
+
 export class ConflictError extends Error {}
 
 const err = (code: string, p: string, message: string): Issue => ({ level: 'error', code, path: p, message })
@@ -206,7 +223,15 @@ export async function listRounds(folder: string): Promise<RoundInfo[]> {
   return rounds
 }
 
-export function deriveStatus(modelExists: boolean, rounds: RoundInfo[]): { stage: Stage; status: Status; round: number } {
+/** True while the agent is still building the first draft: a draft log exists, is not done, and review has not started. */
+export const isDrafting = (draft: Draft | undefined, rounds: RoundInfo[]): boolean =>
+  draft !== undefined && !draft.done && rounds.length === 0
+
+export function deriveStatus(
+  modelExists: boolean,
+  rounds: RoundInfo[],
+  drafting = false,
+): { stage: Stage; status: Status; round: number } {
   let stage: Stage = 'model'
   for (const r of rounds) {
     if (r.submission.type === 'stage-change' && r.submission.toStage) stage = r.submission.toStage
@@ -214,7 +239,7 @@ export function deriveStatus(modelExists: boolean, rounds: RoundInfo[]): { stage
   const latest = rounds.at(-1)
   const round = latest?.round ?? 0
   let status: Status
-  if (!modelExists) status = 'drafting'
+  if (!modelExists || drafting) status = 'drafting'
   else if (!latest) status = 'awaiting-user'
   else if (!latest.proposal && !latest.proposalIssues) status = 'agent-working'
   else if (!latest.decisions) status = 'awaiting-decisions'
@@ -225,6 +250,37 @@ export function deriveStatus(modelExists: boolean, rounds: RoundInfo[]): { stage
 export async function findPending(folder: string): Promise<RoundInfo | undefined> {
   const latest = (await listRounds(folder)).at(-1)
   return latest && !latest.proposal && !latest.proposalIssues ? latest : undefined
+}
+
+const draftFile = (folder: string) => path.join(reviewDir(folder), 'draft.json')
+
+/** The draft log, or undefined when there is none or it is malformed. */
+export async function readDraft(folder: string): Promise<Draft | undefined> {
+  const text = await readOptional(draftFile(folder))
+  if (text === undefined) return undefined
+  const json = parseJson(text, 'draft.json')
+  if (!json.ok) return undefined
+  const d = DraftSchema.safeParse(json.value)
+  return d.success ? d.data : undefined
+}
+
+export type ProgressInput = { message: string; ids?: string[]; done?: boolean }
+
+async function recordProgressLocked(folder: string, input: ProgressInput, now: Date): Promise<Draft> {
+  if ((await listRounds(folder)).length > 0) {
+    throw new ConflictError('review has started; draft progress is closed, changes go through proposals')
+  }
+  const at = now.toISOString()
+  const prev = await readDraft(folder)
+  const entry: DraftEntry = { at, message: input.message, ...(input.ids?.length ? { ids: input.ids } : {}) }
+  const draft: Draft = { startedAt: prev?.startedAt ?? at, done: input.done ?? false, entries: [...(prev?.entries ?? []), entry] }
+  await writeFileAtomic(draftFile(folder), JSON.stringify(draft, null, 2) + '\n')
+  return draft
+}
+
+/** Append a finding to the draft log. `done` ends drafting; a later entry without it reopens the draft. */
+export function recordProgress(folder: string, input: ProgressInput, now: Date = new Date()): Promise<Draft> {
+  return withReviewLock(folder, () => recordProgressLocked(folder, input, now))
 }
 
 async function modelState(folder: string) {
@@ -262,7 +318,7 @@ async function submitLocked(
 ): Promise<{ ok: true; submission: Submission } | { ok: false; issues: Issue[] }> {
   const { loaded, exists } = await modelState(folder)
   const rounds = await listRounds(folder)
-  const state = deriveStatus(exists, rounds)
+  const state = deriveStatus(exists, rounds, isDrafting(await readDraft(folder), rounds))
   if (state.status !== 'awaiting-user') throw new ConflictError(`cannot submit while status is ${state.status}`)
   if (!loaded.ok) return { ok: false, issues: loaded.issues }
 

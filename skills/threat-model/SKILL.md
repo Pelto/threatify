@@ -5,7 +5,7 @@ description: Use when the user asks to threat model something (a flow, component
 
 # Threat model
 
-You produce a snapshot threat model of what exists now, as a folder of plain files in the user's repo. You draft it from code, IaC and read-only cloud queries. The user reviews it on a local web page. You and the user refine it together through the CLI's file protocol, then you render a Markdown document.
+You produce a snapshot threat model of what exists now, as a folder of plain files in the user's repo. You draft it from code, IaC and read-only cloud queries. The user watches the draft take shape on a local web page while you investigate, then reviews it there. You and the user refine it together through the CLI's file protocol, then you render a Markdown document.
 
 ## The CLI
 
@@ -21,6 +21,8 @@ Call it as `<skill dir>/../../bin/threatify`, where `<skill dir>` is the "Base d
 | `threatify new <slug>` | create the dated model folder, prints its path |
 | `threatify validate <folder>` | check schema, references, evidence and the pending proposal. Prints `error`/`warning` lines |
 | `threatify serve <folder>` | start the workspace, prints `{"url","port","pid"}` |
+| `threatify progress <folder> "<finding>" [--ids a,b]` | log a drafting finding to the page's feed. `--ids` highlights those model items |
+| `threatify progress <folder> "<summary>" --done` | end the draft: validates the model (refuses on errors) and opens it for review |
 | `threatify await-review <folder> --timeout 540` | block until the user submits, prints one JSON line |
 | `threatify render <folder>` | write `README.md` and `diagram.svg`. Refuses if the model has errors |
 | `threatify stop <folder>` | stop the workspace server |
@@ -32,7 +34,7 @@ Read these before you start. They are what separates a useful model from noise.
 1. **Evidence on everything.** Every boundary, element, flow, principal, threat and existing control has at least one evidence entry, of one of four kinds: `file`, `resource`, `verified`, `asserted`. Formats and examples are in `references/schema.md`. `file` refs are `org/repo/path:line` or `org/repo/path:start-end`, and `org/repo` must be in `scope.repos` with a commit. Repo names are exactly `org/repo` (two parts): GitLab subgroups are not supported yet.
 2. **Never invent evidence.** Cite a file and line only after you read that line at the snapshot commit. Record a `verified` entry only for a check you actually ran or the user actually did. If you cannot back a claim, ask the user and record `asserted` with their reason.
 3. **Validate after every write.** Run `threatify validate <folder>` after every write to `model.yaml` or a proposal. Fix all errors before continuing. Treat `possible-secret` warnings as errors.
-4. **Edit `model.yaml` directly only for the first draft.** After that, all changes go through a proposal: write `review/round-NN/proposal.yaml` for the pending round, then run `validate` (it also checks the pending proposal). Never touch `README.md` or `diagram.svg`. They are generated.
+4. **Edit `model.yaml` directly only for the first draft** (until `progress --done`). After that, all changes go through a proposal: write `review/round-NN/proposal.yaml` for the pending round, then run `validate` (it also checks the pending proposal). Never touch `README.md` or `diagram.svg`. They are generated.
 5. **Push back, never silently comply.** If a user comment contradicts the evidence (the comment says the function is outside the VPC, the IaC says it is inside), write a `pushback` item quoting the evidence. The user may override it on the page with a reason. Do not apply the change yourself, and do not argue again once they override.
 6. **Check existing controls first.** Before you raise a threat, look for controls that already cover it (config, IAM conditions, WAF, validation in code, network placement). If they cover it, record the threat with status `mitigated`, list them in `existingControls` with evidence, and move on. Do not leave covered threats open.
 7. **No generic STRIDE filler.** No "an attacker could spoof X" per arrow. Each threat names a concrete element, flow or boundary, describes the attack in terms of this system in `narrative`, cites the code or IaC it rests on, and carries likelihood and impact. Set `checklistRef` when a checklist item prompted it. Fewer, specific, evidenced threats beat many vague ones.
@@ -51,24 +53,35 @@ Work through these in order. Stages can be revisited.
 - [ ] Choose the C4 level: whole system, container level; a service or component, container level with that component expanded; a flow, the elements on its path with the flow in `focus`; a function, component level around that function.
 - [ ] Choose the environment (rule 9).
 - [ ] Decide which repo hosts the models. In a multi-repo session, ask the user which one, defaulting to the current repo. Run `init` and `new` from the root of that repo (`cd` there first): they find `threatify.yaml` and `modelsDir` relative to the working directory.
-- [ ] If there is no `threatify.yaml` at the repo root, ask the user about sources (see step 2), then run `threatify init` and offer to record repos and cloud targets in it. Machine-specific repo paths belong in `threatify.local.yaml`, which `init` git-ignores. Format: `modelsDir`, `repos: [{name: org/repo, path, remote}]`, `cloud: [{environment, provider, account, region, profile}]`.
+- [ ] If there is no `threatify.yaml` at the repo root, ask the user about sources (see step 3), then run `threatify init` and offer to record repos and cloud targets in it. Machine-specific repo paths belong in `threatify.local.yaml`, which `init` git-ignores. Format: `modelsDir`, `repos: [{name: org/repo, path, remote}]`, `cloud: [{environment, provider, account, region, profile}]`.
 - [ ] Run `threatify new <slug>` (slug from the request, e.g. `orders-api`). It prints an absolute path. Use that path as `<folder>` for the rest of the session, from any working directory.
 
-### 2. Discover and draft
+### 2. Open the workspace
+
+Open it now, before you investigate, so the user watches the model being built instead of waiting.
+
+- [ ] Run `threatify serve <folder>`. It prints `{"url","port","pid"}`. The port is deterministic per folder unless you pass `--port`. It runs fine with no `model.yaml` yet.
+- [ ] Run `threatify progress <folder> "<what you are about to do>"` (for example `"Scoping the orders flow in prod: reading infra/ first"`). This puts the page into drafting mode: it shows a live feed and blocks review until you finish the draft.
+- [ ] Give the user the full URL, including the `?key=` part, and tell them the diagram fills in as you go and that you'll ask for feedback when the draft is done. Do not paste the key anywhere else.
+
+### 3. Discover and draft (live)
+
+Build `model.yaml` in passes and report as you go. The page reloads on every write. Aim for an update at least every minute or two: long silent stretches are what this stage is designed to avoid.
 
 - [ ] **Establish the sources.** Ask which apply: this repo, other repos, things set up manually (no code), or a mix. Any of these is fine, and `scope.repos` may be empty for a manual model. Repos come from `threatify.yaml`, from the request, and from references you find in code (see `references/discovery.md`, "Cross-repo signals"). For a repo you don't know the path of, ask the user for its local path.
 - [ ] **Record each repo.** For every repo you will cite: `git -C <path> rev-parse HEAD` for `commit`, `git -C <path> remote get-url origin` for `remote`, and `git -C <path> status --porcelain` for `dirty` (list the dirty files). Put them in `scope.repos` with `name: org/repo`, which is exactly the two-part `org/repo` form (GitLab subgroups such as `group/sub/repo` are not supported yet). Also record `path` for every repo: the repo root, absolute or relative to the models root. Without it, `validate` cannot verify that repo's file evidence. Add the other repos' paths to `threatify.local.yaml` too.
 - [ ] **Read the IaC first, then the application code.** Use `references/discovery.md` for where things live per stack, and to resolve the chosen environment's config. Cover boundaries (account, region, network, subnet, perimeter), elements, flows, principals (trust and permissions), auth checkpoints and notable config.
 - [ ] **Verify against the cloud** where something is not in IaC, may have drifted, or is security-relevant enough to confirm. Follow rule 8. Record `verified` and `resource` evidence, and fill `scope.cloud`.
-- [ ] **Write `<folder>/model.yaml`** with evidence on everything, using `references/schema.md`. `references/example/model.yaml` is a complete worked example (API Gateway, custom authorizer, Lambda, DynamoDB, S3). Keys in schema order. Flows connect concrete elements, not C4 group elements.
-- [ ] Run `threatify validate <folder>` and fix errors until it is clean. Warnings: investigate each. `unverifiable` means the repo is not cloned locally and is acceptable, but if `validate` reports many of them, set `path` on each repo in `scope.repos` (or in `threatify.local.yaml`) so they get verified.
-
-### 3. Open the workspace
-
-- [ ] Run `threatify serve <folder>`. It prints `{"url","port","pid"}`. The port is deterministic per folder unless you pass `--port`.
-- [ ] Give the user the full URL, including the `?key=` part. Tell them to review the diagram on the Model tab, pin comments, then click "Send to agent". Do not paste the key anywhere else.
+- [ ] **Write `<folder>/model.yaml` incrementally**, with evidence on everything, using `references/schema.md`. `references/example/model.yaml` is a complete worked example (API Gateway, custom authorizer, Lambda, DynamoDB, S3). Keys in schema order. Flows connect concrete elements, not C4 group elements. Suggested passes: scope, boundaries and elements first, then flows, then principals and auth checkpoints, then config and drift. Each write adds whole items with their evidence, so every intermediate model is valid.
+- [ ] **After every write, run `threatify validate <folder>`** and fix errors before the next step (rule 3). Then log what you found: `threatify progress <folder> "<finding>" --ids <ids it added or changed>`. Also log notable steps that do not change the model yet (`"Checking the deployed Lambda config in account 1234 (read-only)"`).
+- [ ] Progress messages are one short sentence the user can read at a glance. Name the thing and where it came from: `"Found public REST API orders-api (infra/api.tf:12)"`, `"Lambda orders-fn runs inside the VPC (deployed config matches IaC)"`. They follow rule 8: no secrets, values or tokens. `progress` refuses text that looks like a secret.
+- [ ] Warnings: investigate each. `unverifiable` means the repo is not cloned locally and is acceptable, but if `validate` reports many of them, set `path` on each repo in `scope.repos` (or in `threatify.local.yaml`) so they get verified.
+- [ ] **Finish the draft:** `threatify progress <folder> "Draft complete: <n> elements, <n> flows, <n> boundaries" --done`. It validates first and refuses while the model has errors. Only then can the user submit, and only then will `await-review` wait (it exits `1` while the draft is open).
+- [ ] Ask for feedback in the terminal in one or two lines: the draft is ready on the page, review the diagram on the Model tab, pin comments on anything wrong or missing, then click "Send to agent" (or "Model looks right → Threats").
 
 ### 4. Model review loop (stage: model)
+
+Once review starts (the first submission), `progress` is closed: further changes go through proposals.
 
 Repeat until the user moves to Threats:
 

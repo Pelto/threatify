@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, expect, test } from 'vitest'
 import { loadModel, saveModel } from '../../src/model/io.js'
-import { ConflictError, decide, deriveStatus, findPending, listRounds, submit } from '../../src/review/store.js'
+import { ConflictError, decide, deriveStatus, findPending, isDrafting, listRounds, readDraft, recordProgress, submit } from '../../src/review/store.js'
 
 const EX = 'skills/threat-model/references/example'
 let dir: string
@@ -116,4 +116,35 @@ test('decide rejected by applyDecisions leaves model bytes and writes no decisio
   expect(r.ok).toBe(false)
   expect(await fs.readFile(path.join(dir, 'model.yaml'))).toEqual(before)
   await expect(fs.stat(path.join(dir, 'review/round-01/decisions.json'))).rejects.toThrow()
+})
+
+test('draft log: open draft blocks submit, done opens review, reopen and close after review', async () => {
+  const t0 = new Date('2026-11-29T10:00:00Z')
+  await recordProgress(dir, { message: 'Reading infra/' }, t0)
+  await recordProgress(dir, { message: 'Found the orders Lambda', ids: ['orders-fn'] }, new Date('2026-11-29T10:01:00Z'))
+  let draft = await readDraft(dir)
+  expect(draft).toMatchObject({ startedAt: t0.toISOString(), done: false })
+  expect(draft!.entries.map(e => e.ids)).toEqual([undefined, ['orders-fn']])
+  const drafting = async () => deriveStatus(true, await listRounds(dir), isDrafting(await readDraft(dir), await listRounds(dir)))
+  expect((await drafting()).status).toBe('drafting')
+  await expect(submit(dir, comment)).rejects.toBeInstanceOf(ConflictError)
+
+  await recordProgress(dir, { message: 'Draft complete', done: true })
+  expect((await drafting()).status).toBe('awaiting-user')
+  await recordProgress(dir, { message: 'One more thing' })
+  expect((await drafting()).status).toBe('drafting')
+  await recordProgress(dir, { message: 'Done again', done: true })
+  draft = await readDraft(dir)
+  expect(draft!.entries).toHaveLength(5)
+  expect(draft!.startedAt).toBe(t0.toISOString())
+
+  expect((await submit(dir, comment)).ok).toBe(true)
+  await expect(recordProgress(dir, { message: 'late' })).rejects.toBeInstanceOf(ConflictError)
+})
+
+test('malformed draft.json is ignored', async () => {
+  await fs.mkdir(path.join(dir, 'review'), { recursive: true })
+  await fs.writeFile(path.join(dir, 'review/draft.json'), '{nope')
+  expect(await readDraft(dir)).toBeUndefined()
+  expect((await submit(dir, comment)).ok).toBe(true)
 })

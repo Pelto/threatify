@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { Command } from 'commander'
-import { findPending, listRounds } from '../../review/store.js'
+import { findPending, isDrafting, listRounds, readDraft } from '../../review/store.js'
 
 const POLL_MS = 500
 
@@ -14,6 +14,11 @@ export function register(program: Command): void {
       const timeout = Number(opts.timeout)
       if (!Number.isFinite(timeout) || timeout < 0) {
         console.error(`invalid --timeout "${opts.timeout}"`)
+        process.exit(1)
+      }
+      if (isDrafting(await readDraft(folder), await listRounds(folder))) {
+        // the page blocks submissions while drafting, so waiting would never end
+        console.error(`the draft is still open: run \`threatify progress ${folderArg} "<summary>" --done\` first`)
         process.exit(1)
       }
       const deadline = Date.now() + timeout * 1000

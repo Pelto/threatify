@@ -25,6 +25,8 @@ export type DiagramProps = {
   /** Receives the new absolute nudge for the element (existing nudge plus the drag distance). */
   onNudge: (id: string, dx: number, dy: number) => void
   onToggleGroup: (id: string) => void
+  /** Re-fit after every new layout (while the agent is still adding to the model), until the user zooms or pans. */
+  follow?: boolean
 }
 
 /** Pointer travel (client pixels for panning, diagram units for nudging) before a press counts as a drag, not a click. */
@@ -61,6 +63,8 @@ export function Diagram(props: DiagramProps) {
   const host = useRef<HTMLDivElement>(null)
   const suppressClick = useRef(false)
   const fitted = useRef(false)
+  /** The user zoomed or panned since the last fit; stops `follow` from re-fitting under them. */
+  const moved = useRef(false)
   const size = useRef({ w: 0, h: 0 })
   const viewRef = useRef(view)
 
@@ -69,19 +73,24 @@ export function Diagram(props: DiagramProps) {
   size.current = { w, h }
 
   /** Apply a view change, keeping part of the diagram on screen. */
-  const setView = (next: (v: View) => View) =>
+  const setView = (next: (v: View) => View, byUser = true) => {
+    if (byUser) moved.current = true
     setViewState(v => {
       const el = viewport.current
       const r = constrain(next(v), size.current.w, size.current.h, el?.clientWidth ?? 0, el?.clientHeight ?? 0)
       viewRef.current = r
       return r
     })
+  }
   /** Viewport-relative position of a client point. */
   const local = (x: number, y: number) => {
     const r = viewport.current?.getBoundingClientRect()
     return { x: x - (r?.left ?? 0), y: y - (r?.top ?? 0) }
   }
-  const fit = () => setView(() => fitView(size.current.w, size.current.h, viewport.current?.clientWidth ?? 0, viewport.current?.clientHeight ?? 0))
+  const fit = () => {
+    moved.current = false
+    setView(() => fitView(size.current.w, size.current.h, viewport.current?.clientWidth ?? 0, viewport.current?.clientHeight ?? 0), false)
+  }
   const zoomBy = (f: number) => {
     const el = viewport.current
     setView(v => zoomAt(v, v.k * f, (el?.clientWidth ?? 0) / 2, (el?.clientHeight ?? 0) / 2))
@@ -97,9 +106,10 @@ export function Diagram(props: DiagramProps) {
     return () => { live = false }
   }, [model, layout])
 
-  // Open fitted to the viewport. Later layouts (edits, nudges, collapsing) keep the user's zoom and pan.
+  // Open fitted to the viewport. Later layouts (edits, nudges, collapsing) keep the user's zoom and pan,
+  // except while following a growing draft.
   useLayoutEffect(() => {
-    if (!diagram || fitted.current) return
+    if (!diagram || (fitted.current && !(props.follow && !moved.current))) return
     fitted.current = true
     fit()
   }, [diagram])

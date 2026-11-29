@@ -32,8 +32,8 @@ Then ask: "threat model the orders API", "what could go wrong security-wise in t
 ## Workflow
 
 1. **Scope:** parse the request, pick the C4 level and environment, create the model folder.
-2. **Discover and draft:** read IaC and code, verify against the cloud read-only, write `model.yaml`.
-3. **Open the workspace:** a local page on `127.0.0.1` with a per-session key.
+2. **Open the workspace:** a local page on `127.0.0.1` with a per-session key, opened before the investigation starts.
+3. **Discover and draft, live:** the agent reads IaC and code, verifies against the cloud read-only, and builds `model.yaml` in passes. The diagram grows on the page as it goes, next to a feed of short findings. When the draft is complete the agent asks for your feedback.
 4. **Model review:** pin comments on the diagram, the agent answers with proposals you accept or reject.
 5. **Threats and triage:** the agent proposes threats, you set `mitigate`, `accepted` or `not-applicable`.
 6. **Mitigations:** the agent proposes a concrete change for each threat you want fixed.
@@ -49,6 +49,7 @@ The skill calls `bin/threatify`, which builds on first run. You can use it direc
 | `threatify new <slug>` | create the dated model folder under `modelsDir` |
 | `threatify validate <folder>` | schema, references, evidence (files and lines at the snapshot commit) and the pending proposal. Exit 1 on errors |
 | `threatify serve <folder>` | start the review server, prints `{"url","port","pid"}` as JSON |
+| `threatify progress <folder> "<finding>" [--ids a,b] [--done]` | log a drafting finding to the page's feed (`--ids` highlights those items). `--done` validates the model and opens it for review |
 | `threatify await-review <folder> [--timeout s]` | block until the user submits a round. Exit 2 on timeout (default 540 s) |
 | `threatify render <folder>` | write `README.md` and `diagram.svg` from the model. Refuses if the model has errors |
 | `threatify stop <folder>` | stop the server |
@@ -80,6 +81,7 @@ security/threat-models/2026-11-29-orders-api/
   model.yaml         source of truth
   layout.yaml        diagram nudges and expansion state (optional)
   diagram.svg        generated
+  review/draft.json  the agent's drafting feed (findings while the first draft was built)
   review/round-01/   comments.json, proposal.yaml, decisions.json per round
   attachments/       screenshots and other files cited as evidence
 ```

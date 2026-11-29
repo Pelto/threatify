@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { validateFolder } from '../model/validate.js'
 import { loadModel } from '../model/io.js'
 import { loadLayout, saveLayout, type LayoutState } from '../render/layoutState.js'
-import { ConflictError, decide, deriveStatus, listRounds, submit } from '../review/store.js'
+import { ConflictError, decide, deriveStatus, isDrafting, listRounds, readDraft, submit } from '../review/store.js'
 import { z } from 'zod'
 
 const MAX_BODY = 1024 * 1024
@@ -49,9 +49,10 @@ async function state(folder: string) {
   const loaded = await loadModel(folder)
   const issues = await validateFolder(folder)
   const rounds = await listRounds(folder)
+  const draft = (await readDraft(folder)) ?? null
   const exists = loaded.ok || !loaded.issues.some(i => i.code === 'model-missing')
   const layout: LayoutState = loaded.ok ? await loadLayout(folder, loaded.model) : { expanded: [], nudges: {} }
-  return { model: loaded.ok ? loaded.model : null, issues, layout, rounds, current: deriveStatus(exists, rounds) }
+  return { model: loaded.ok ? loaded.model : null, issues, layout, rounds, draft, current: deriveStatus(exists, rounds, isDrafting(draft ?? undefined, rounds)) }
 }
 
 export async function handleApi(folder: string, req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {

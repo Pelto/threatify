@@ -15,6 +15,9 @@ const SECRET_PATTERNS: RegExp[] = [
   /gh[po]_[A-Za-z0-9]{36}/,
 ]
 
+/** True when the text matches a known secret shape (keys, tokens, passwords). */
+export const looksLikeSecret = (text: string): boolean => SECRET_PATTERNS.some(re => re.test(text))
+
 function countLines(text: string): number {
   if (text === '') return 0
   const n = text.split('\n').length
@@ -94,7 +97,7 @@ export async function checkEvidenceLists(
           push('error', 'attachment-missing', p, `attachment ${ev.attachment} must be an existing file under attachments/`)
         }
       }
-      if (ev.output !== undefined && SECRET_PATTERNS.some(re => re.test(ev.output!))) {
+      if (ev.output !== undefined && looksLikeSecret(ev.output)) {
         push('warning', 'possible-secret', p, 'output looks like it contains a secret; replace it with «redacted»')
       }
     }

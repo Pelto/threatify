@@ -10,6 +10,7 @@ import { ProposalView } from './components/ProposalView.js'
 import { ThreatsTab } from './components/ThreatsTab.js'
 import { MitigationsTab } from './components/MitigationsTab.js'
 import { StageBar } from './components/StageBar.js'
+import { DraftFeed, DraftReady, draftHighlight } from './components/DraftFeed.js'
 import { useComments } from './useComments.js'
 import { threatHighlight, useStageView } from './useStageView.js'
 import { useProposal } from './useProposal.js'
@@ -24,6 +25,8 @@ export function App() {
   const [diagram, setDiagram] = useState<PositionedDiagram | null>(null)
   const status = state?.current.status ?? 'drafting'
   const live = state?.model ?? null
+  const draft = state?.draft ?? null
+  const drafting = status === 'drafting'
   const comments = useComments(live, state?.current.round, diagram)
   const proposal = useProposal(live, state?.rounds ?? [], status)
   const previewing = proposal.preview?.ok ? proposal.preview : null
@@ -45,7 +48,7 @@ export function App() {
           stage={current.stage}
           status={current.status}
           toStage={work?.toStage}
-          issues={issues}
+          issues={drafting ? [] : issues /* mid-draft errors are transient; progress --done refuses a broken model */}
           view={sv.view}
           comments={comments.pending}
           triage={sv.triage}
@@ -63,7 +66,8 @@ export function App() {
               layout={layout}
               badges={badges}
               selected={selection?.id}
-              highlight={previewing?.highlight ?? threatHighlight(live, selection)}
+              highlight={previewing?.highlight ?? draftHighlight(draft, drafting) ?? threatHighlight(live, selection)}
+              follow={drafting}
               pins={comments.pins}
               onLayout={setDiagram}
               onSelect={setSelection}
@@ -75,10 +79,18 @@ export function App() {
               onToggleGroup={toggleGroup}
             />
           ) : (
-            <p className="muted boot">No model yet — the agent is still drafting.</p>
+            <p className="muted boot">
+              {draft ? 'Nothing on the diagram yet. It fills in as the agent finds things.' : 'No model yet — the agent is still drafting.'}
+            </p>
           )}
         </div>
         <aside className="side">
+          {sv.view === 'model' && draft && drafting && (
+            <Section title="Agent findings">
+              <DraftFeed draft={draft} drafting model={live} onSelect={setSelection} />
+            </Section>
+          )}
+          {sv.view === 'model' && draft?.done && state.rounds.length === 0 && status === 'awaiting-user' && <DraftReady />}
           {sv.view === 'model' && <Section title="Inspector">{live && <Inspector model={live} selection={selection} />}</Section>}
           {sv.view === 'threats' && live && (
             <Section title="Threats">
@@ -106,6 +118,11 @@ export function App() {
             {comments.error && <p className="banner-error" role="alert">{comments.error}</p>}
             {comments.issues.map((i, n) => <p key={n} className="banner-error">{i.message}</p>)}
           </Section>
+          {sv.view === 'model' && draft && !drafting && (
+            <Section title="Draft log">
+              <DraftFeed draft={draft} drafting={false} model={live} onSelect={setSelection} />
+            </Section>
+          )}
           {proposal.open && current.stage !== 'done' && (
             <Section title="Agent proposes">
               {proposal.preview && !proposal.preview.ok && <p className="banner-error" role="alert">Preview failed, showing the current model: {proposal.preview.issues.map(i => i.message).join('; ')}</p>}

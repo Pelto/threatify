@@ -1,13 +1,15 @@
 import type { Issue } from '@core/model/issues.js'
 import type { Model } from '@core/model/schema.js'
 import type { LayoutState } from '@core/render/layoutState.js'
-import type { RoundInfo, Stage, Status } from '@core/review/store.js'
+import type { Draft, RoundInfo, Stage, Status } from '@core/review/store.js'
 
 export type AppState = {
   model: Model | null
   issues: Issue[]
   layout: LayoutState
   rounds: RoundInfo[]
+  /** The agent's drafting log; null when the model was not drafted live. */
+  draft?: Draft | null
   current: { stage: Stage; status: Status; round: number }
 }
 

@@ -115,3 +115,12 @@ button.link { border: 0; background: none; color: var(--accent); text-decoration
 .spinner { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: tf-spin .8s linear infinite; }
 @keyframes tf-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.draft-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.draft-feed li { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; padding: 6px 8px; border-left: 3px solid var(--border); background: var(--bg-2); border-radius: 4px; font-size: 13px; }
+.draft-feed li.draft-latest { border-left-color: var(--accent); background: var(--bg-3); }
+.draft-time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.draft-msg { min-width: 0; overflow-wrap: anywhere; }
+.draft-ids { grid-column: 2; margin-top: 2px; }
+.draft-log summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+.draft-ready { border: 1px solid var(--ok); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+.draft-ready p { margin: 4px 0 0; font-size: 13px; }
