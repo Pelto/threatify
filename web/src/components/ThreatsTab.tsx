@@ -23,17 +23,21 @@ export type ThreatsTabProps = {
   model: Model
   pendingTriage: Triage[]
   onTriage: (t: Triage) => void
+  onClear?: (threat: string) => void
+  readOnly?: boolean
   onComment: (target: CommentTarget) => void
   selected?: string
   onSelect?: (id: string) => void
 }
 
-type CardProps = Pick<ThreatsTabProps, 'onTriage' | 'onComment' | 'onSelect'> & { t: Threat; pending?: Triage; selected: boolean }
+type CardProps = Pick<ThreatsTabProps, 'onTriage' | 'onClear' | 'onComment' | 'onSelect' | 'readOnly'> & { t: Threat; pending?: Triage; selected: boolean }
 
-function ThreatCard({ t, pending, selected, onTriage, onComment, onSelect }: CardProps) {
+function ThreatCard({ t, pending, selected, onTriage, onClear, onComment, onSelect, readOnly }: CardProps) {
   const [asking, setAsking] = useState<'accepted' | 'not-applicable' | null>(null)
   const [rationale, setRationale] = useState('')
   const [missing, setMissing] = useState(false)
+  // mitigated status comes from existing controls, so there is nothing to triage
+  const triageable = !readOnly && t.status !== 'mitigated'
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn() }
   const confirm = () => {
     if (!asking) return
@@ -58,18 +62,23 @@ function ThreatCard({ t, pending, selected, onTriage, onComment, onSelect }: Car
         <span className="chip">{t.impact} impact · {t.likelihood} likelihood</span>
       </div>
       {t.rationale && <p className="muted">Rationale: {t.rationale}</p>}
-      {pending && (
+      {pending && !readOnly && (
         <p className="pending-triage" data-pending={pending.status}>
-          Pending: <b>{pending.status}</b>{pending.rationale ? ` — ${pending.rationale}` : ''} (sent with your next Send)
+          Pending: <b>{pending.status}</b>{pending.rationale ? ` — ${pending.rationale}` : ''} (sent with your next Send){' '}
+          <button type="button" className="link" onClick={stop(() => onClear?.(t.id))}>undo</button>
         </p>
       )}
       <div className="btns">
-        <button type="button" data-action="mitigate" aria-pressed={pending?.status === 'mitigate'} onClick={stop(() => onTriage({ threat: t.id, status: 'mitigate' }))}>Mitigate</button>
-        <button type="button" data-action="accepted" aria-pressed={pending?.status === 'accepted'} onClick={stop(() => setAsking('accepted'))}>Accept risk</button>
-        <button type="button" data-action="not-applicable" aria-pressed={pending?.status === 'not-applicable'} onClick={stop(() => setAsking('not-applicable'))}>Not applicable</button>
+        {triageable && (
+          <>
+            <button type="button" data-action="mitigate" aria-pressed={pending?.status === 'mitigate'} onClick={stop(() => (pending?.status === 'mitigate' ? onClear?.(t.id) : onTriage({ threat: t.id, status: 'mitigate' })))}>Mitigate</button>
+            <button type="button" data-action="accepted" aria-pressed={pending?.status === 'accepted'} onClick={stop(() => (pending?.status === 'accepted' ? onClear?.(t.id) : setAsking('accepted')))}>Accept risk</button>
+            <button type="button" data-action="not-applicable" aria-pressed={pending?.status === 'not-applicable'} onClick={stop(() => (pending?.status === 'not-applicable' ? onClear?.(t.id) : setAsking('not-applicable')))}>Not applicable</button>
+          </>
+        )}
         <button type="button" onClick={stop(() => onComment({ type: 'threat', id: t.id }))}>Comment</button>
       </div>
-      {asking && (
+      {asking && triageable && (
         <div className="rationale" onClick={e => e.stopPropagation()}>
           <label>
             Rationale ({asking === 'accepted' ? 'why accept this risk' : 'why it does not apply'})
@@ -84,7 +93,7 @@ function ThreatCard({ t, pending, selected, onTriage, onComment, onSelect }: Car
   )
 }
 
-export function ThreatsTab({ model, pendingTriage, onTriage, onComment, selected, onSelect }: ThreatsTabProps) {
+export function ThreatsTab({ model, pendingTriage, onTriage, onClear, readOnly, onComment, selected, onSelect }: ThreatsTabProps) {
   const open = model.threats.filter(t => t.status === 'open' || t.status === 'mitigate')
   const count = (impact: Threat['impact']) => open.filter(t => t.impact === impact).length
   const pendingFor = (id: string) => pendingTriage.find(p => p.threat === id)
@@ -105,7 +114,7 @@ export function ThreatsTab({ model, pendingTriage, onTriage, onComment, selected
           <div key={status}>
             <h4>{heading}</h4>
             {ts.map(t => (
-              <ThreatCard key={t.id} t={t} pending={pendingFor(t.id)} selected={selected === t.id} onTriage={onTriage} onComment={onComment} onSelect={onSelect} />
+              <ThreatCard key={t.id} t={t} pending={pendingFor(t.id)} selected={selected === t.id} onTriage={onTriage} onClear={onClear} readOnly={readOnly} onComment={onComment} onSelect={onSelect} />
             ))}
           </div>
         )

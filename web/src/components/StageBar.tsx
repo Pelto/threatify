@@ -40,7 +40,8 @@ export function StageBar({ stage, status, issues = [], view = stage, comments = 
   const ready = status === 'awaiting-user'
   const go = (toStage: Stage) => onSubmit?.({ type: 'stage-change', toStage, comments, triage })
   const action = view === stage ? ACTIONS[stage] : undefined
-  const back = STAGES.find(s => s.id === view && view !== stage && reached(s.id))
+  const unsent = comments.length + triage.length
+  const back = stage === 'done' ? undefined : STAGES.find(s => s.id === view && view !== stage && reached(s.id))
   return (
     <>
       <div className="stagebar">
@@ -55,7 +56,8 @@ export function StageBar({ stage, status, issues = [], view = stage, comments = 
           ))}
         </nav>
         {action && <button type="button" className="primary" disabled={!ready} onClick={() => go(action.to)}>{action.label}</button>}
-        {back && <button type="button" className="primary" disabled={!ready} onClick={() => go(back.id)}>Return to {back.label}</button>}
+        {back && <button type="button" className="primary" disabled={!ready} onClick={() => go(back.id)}>Return to {back.label}{unsent > 0 && ` (sends ${unsent} pending)`}</button>}
+        {unsent > 0 && <span className="unsent">{unsent} unsent</span>}
         <span className={`status status-${status}`}>{STATUS_TEXT[status]}</span>
       </div>
       {errors.length > 0 && (

@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { CommentPanel } from '../../web/src/components/CommentPanel.js'
+import { useStageView } from '../../web/src/useStageView.js'
+import { draftKey } from '../../web/src/useComments.js'
 import { loadModel } from '../../src/model/io.js'
 import { ThreatsTab } from '../../web/src/components/ThreatsTab.js'
 import { MitigationsTab } from '../../web/src/components/MitigationsTab.js'
@@ -100,5 +103,68 @@ describe('StageBar actions', () => {
     rerender(<StageBar stage="threats" status="awaiting-user" view="model" onView={onView} onSubmit={onSubmit} />)
     fireEvent.click(screen.getByRole('button', { name: /return to model/i }))
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ type: 'stage-change', toStage: 'model' }))
+  })
+})
+
+describe('fix round 1', () => {
+  it('pressed triage button toggles off and the pending note has undo', async () => {
+    const model = await example()
+    const onClear = vi.fn()
+    render(<ThreatsTab model={model} pendingTriage={[{ threat: 'T1', status: 'mitigate' }]} onTriage={() => {}} onClear={onClear} onComment={() => {}} />)
+    const card = document.querySelector('[data-threat="T1"]') as HTMLElement
+    fireEvent.click(card.querySelector('button[data-action="mitigate"]')!)
+    expect(onClear).toHaveBeenCalledWith('T1')
+    fireEvent.click(screen.getByRole('button', { name: /undo/i }))
+    expect(onClear).toHaveBeenCalledTimes(2)
+  })
+
+  it('hides triage buttons on mitigated threats but keeps Comment', async () => {
+    const model = await example()
+    const id = model.threats.find(t => t.status === 'mitigated')!.id
+    render(<ThreatsTab model={model} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} />)
+    const card = document.querySelector(`[data-threat="${id}"]`) as HTMLElement
+    expect(card.querySelector('button[data-action]')).toBeNull()
+    expect(card.textContent).toContain('Comment')
+  })
+
+  it('Send is enabled by triage alone and labelled with counts', () => {
+    const onSend = vi.fn()
+    render(<CommentPanel pending={[]} triageCount={1} onRemove={() => {}} onSend={onSend} disabled={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send to agent (0 comments, 1 triage)' }))
+    expect(onSend).toHaveBeenCalledOnce()
+  })
+
+  it('StageBar shows unsent count and Return mentions pending', () => {
+    const triage = [{ threat: 'T1', status: 'mitigate' as const }]
+    render(<StageBar stage="threats" status="awaiting-user" view="model" triage={triage} onView={() => {}} onSubmit={() => {}} />)
+    expect(screen.getByText('1 unsent')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Return to Model (sends 1 pending)' })).toBeTruthy()
+  })
+
+  it('done stage has no actions', () => {
+    render(<StageBar stage="done" status="awaiting-user" view="model" onView={() => {}} onSubmit={() => {}} />)
+    expect(screen.queryByRole('button', { name: /return to/i })).toBeNull()
+  })
+
+  describe('useStageView', () => {
+    const comments = { pending: [], send: vi.fn(async () => true) } as never
+    it('restores triage from storage and drops stale ids', async () => {
+      const model = await example()
+      const key = `${draftKey(model, 1)}:triage`
+      localStorage.setItem(key, JSON.stringify([{ threat: 'T1', status: 'mitigate' }, { threat: 'T99', status: 'mitigate' }]))
+      const { result } = renderHook(() => useStageView('threats', comments, () => {}, model, 1))
+      await waitFor(() => expect(result.current.triage).toEqual([{ threat: 'T1', status: 'mitigate' }]))
+      await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual([{ threat: 'T1', status: 'mitigate' }]))
+      localStorage.clear()
+    })
+    it('submit omits stale triage', async () => {
+      const model = await example()
+      const send = vi.fn(async () => true)
+      const { result } = renderHook(() => useStageView('threats', { pending: [], send } as never, () => {}, model, 1))
+      act(() => result.current.onTriage({ threat: 'T99', status: 'mitigate' }))
+      await act(() => result.current.submit({ type: 'comments' }))
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ triage: [] }))
+      localStorage.clear()
+    })
   })
 })

@@ -27,7 +27,7 @@ export function App() {
   const proposal = useProposal(live, state?.rounds ?? [], status)
   const previewing = proposal.preview?.ok ? proposal.preview : null
   const model = previewing?.model ?? live
-  const sv = useStageView(state?.current.stage, comments, setSelection)
+  const sv = useStageView(state?.current.stage, comments, setSelection, live, state?.current.round)
   const showBadges = sv.view === 'threats' || sv.view === 'mitigations'
   const commentOn = (target: CommentTarget) => comments.setDraft({ target, label: target.id ?? 'the canvas' })
   const badges = useMemo(() => (showBadges && model && layout ? threatBadges(model, buildVisibleGraph(model, layout)) : undefined), [showBadges, model, layout])
@@ -79,7 +79,12 @@ export function App() {
           {sv.view === 'model' && <Section title="Inspector">{live && <Inspector model={live} selection={selection} />}</Section>}
           {sv.view === 'threats' && live && (
             <Section title="Threats">
-              <ThreatsTab model={live} pendingTriage={sv.triage} onTriage={sv.onTriage} onComment={commentOn} selected={selection?.kind === 'threat' ? selection.id : undefined} onSelect={id => sv.selectThreat(id)} />
+              <ThreatsTab model={live} pendingTriage={sv.triage} onTriage={sv.onTriage} onClear={sv.onClear} readOnly={current.stage === 'done'} onComment={commentOn} selected={selection?.kind === 'threat' ? selection.id : undefined} onSelect={id => sv.selectThreat(id)} />
+            </Section>
+          )}
+          {sv.view === 'done' && (
+            <Section title="Done">
+              <p>The model is finished. The agent will now render the README. Use the tabs above to look back through the stages (read-only).</p>
             </Section>
           )}
           {sv.view === 'mitigations' && live && (
@@ -94,7 +99,7 @@ export function App() {
               </button>
             )}
             {comments.draft && <CommentBox label={comments.draft.label} onSave={comments.add} onCancel={() => comments.setDraft(null)} />}
-            <CommentPanel pending={comments.pending} onRemove={comments.remove} onSend={() => void sv.submit({ type: 'comments' })} disabled={status !== 'awaiting-user'} />
+            <CommentPanel pending={comments.pending} triageCount={sv.triage.length} onRemove={comments.remove} onSend={() => void sv.submit({ type: 'comments' })} disabled={status !== 'awaiting-user'} />
             {comments.error && <p className="banner-error" role="alert">{comments.error}</p>}
             {comments.issues.map((i, n) => <p key={n} className="banner-error">{i.message}</p>)}
           </Section>

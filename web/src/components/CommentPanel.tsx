@@ -31,9 +31,10 @@ export function CommentBox({ label, onSave, onCancel }: { label: string; onSave:
   )
 }
 
-export type CommentPanelProps = { pending: Comment[]; onRemove: (id: string) => void; onSend: () => void; disabled: boolean }
+export type CommentPanelProps = { pending: Comment[]; triageCount?: number; onRemove: (id: string) => void; onSend: () => void; disabled: boolean }
 
-export function CommentPanel({ pending, onRemove, onSend, disabled }: CommentPanelProps) {
+export function CommentPanel({ pending, triageCount = 0, onRemove, onSend, disabled }: CommentPanelProps) {
+  const total = pending.length + triageCount
   return (
     <div className="comments">
       {pending.length === 0 && <p className="muted">Click an item or the canvas to add a comment.</p>}
@@ -46,7 +47,9 @@ export function CommentPanel({ pending, onRemove, onSend, disabled }: CommentPan
           </li>
         ))}
       </ol>
-      <button type="button" className="primary" disabled={disabled || pending.length === 0} onClick={onSend}>Send to agent</button>
+      <button type="button" className="primary" disabled={disabled || total === 0} onClick={onSend}>
+        Send to agent{total > 0 && ` (${pending.length} comment${pending.length === 1 ? '' : 's'}, ${triageCount} triage)`}
+      </button>
     </div>
   )
 }
