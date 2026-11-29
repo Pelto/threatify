@@ -1,0 +1,46 @@
+import path from 'node:path'
+import type { Command } from 'commander'
+import { findPending, listRounds } from '../../review/store.js'
+
+const POLL_MS = 500
+
+export function register(program: Command): void {
+  program
+    .command('await-review <folder>')
+    .description('block until the user submits a review round (prints JSON)')
+    .option('--timeout <seconds>', 'give up after this many seconds', '540')
+    .action(async (folderArg: string, opts: { timeout: string }) => {
+      const folder = path.resolve(folderArg)
+      const timeout = Number(opts.timeout)
+      if (!Number.isFinite(timeout) || timeout < 0) {
+        console.error(`invalid --timeout "${opts.timeout}"`)
+        process.exit(1)
+      }
+      const deadline = Date.now() + timeout * 1000
+      for (;;) {
+        const pending = await findPending(folder)
+        if (pending) {
+          const { submission } = pending
+          const previous = (await listRounds(folder)).find(r => r.round === pending.round - 1)
+          console.log(
+            JSON.stringify({
+              status: 'submitted',
+              round: pending.round,
+              stage: submission.stage,
+              type: submission.type,
+              ...(submission.toStage ? { toStage: submission.toStage } : {}),
+              comments: submission.comments,
+              triage: submission.triage,
+              ...(previous?.decisions ? { previousDecisions: previous.decisions.decisions } : {}),
+            }),
+          )
+          process.exit(0)
+        }
+        if (Date.now() >= deadline) {
+          console.log(JSON.stringify({ status: 'timeout' }))
+          process.exit(2)
+        }
+        await new Promise(r => setTimeout(r, POLL_MS))
+      }
+    })
+}

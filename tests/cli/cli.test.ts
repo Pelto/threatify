@@ -1,0 +1,98 @@
+import { execFile } from 'node:child_process'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { beforeEach, expect, test } from 'vitest'
+import { loadModel, saveModel } from '../../src/model/io.js'
+import { submit } from '../../src/review/store.js'
+
+const REPO = path.resolve(__dirname, '../..')
+const CLI = path.join(REPO, 'src/cli/index.ts')
+const EX = path.join(REPO, 'skills/threat-model/references/example')
+
+function run(cwd: string, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise(resolve => {
+    execFile('npx', ['tsx', CLI, ...args], { cwd }, (e, stdout, stderr) => {
+      resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0, stdout, stderr })
+    })
+  })
+}
+
+let dir: string
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tf-cli-'))
+})
+async function modelFolder(): Promise<string> {
+  const f = path.join(dir, 'm')
+  await fs.mkdir(f, { recursive: true })
+  const r = await loadModel(EX)
+  if (!r.ok) throw new Error('fixture')
+  await saveModel(f, r.model)
+  await fs.mkdir(path.join(f, 'attachments'))
+  await fs.writeFile(path.join(f, 'attachments/get-stage.json'), '{}')
+  return f
+}
+
+test('new creates folders, collision suffix, slugifies', async () => {
+  const a = await run(dir, 'new', 'orders-api', '--date', '2026-11-29')
+  expect(a.code).toBe(0)
+  expect(a.stdout.trim()).toBe(path.join(dir, 'security/threat-models/2026-11-29-orders-api'))
+  const b = await run(dir, 'new', 'orders-api', '--date', '2026-11-29')
+  expect(path.basename(b.stdout.trim())).toBe('2026-11-29-orders-api-2')
+  const c = await run(dir, 'new', 'Orders API!!', '--date', '2026-11-30')
+  expect(path.basename(c.stdout.trim())).toBe('2026-11-30-orders-api')
+  expect((await run(dir, 'new', 'x', '--date', 'nope')).code).toBe(1)
+}, 30000)
+
+test('init writes config once and gitignores local file once', async () => {
+  expect((await run(dir, 'init')).code).toBe(0)
+  expect(await fs.readFile(path.join(dir, 'threatify.yaml'), 'utf8')).toContain('modelsDir: security/threat-models')
+  expect((await run(dir, 'init')).code).toBe(1)
+  const gi = await fs.readFile(path.join(dir, '.gitignore'), 'utf8')
+  expect(gi.split('\n').filter(l => l === 'threatify.local.yaml')).toHaveLength(1)
+}, 30000)
+
+test('validate: warnings exit 0, errors exit 1', async () => {
+  const f = await modelFolder()
+  const ok = await run(dir, 'validate', f)
+  expect(ok.code).toBe(0)
+  expect(ok.stdout).toContain('unverifiable')
+  const j = JSON.parse((await run(dir, 'validate', f, '--json')).stdout)
+  expect(j.some((i: { code: string }) => i.code === 'unverifiable')).toBe(true)
+  const r = await loadModel(f)
+  if (!r.ok) throw new Error('x')
+  r.model.flows.find(x => x.id === 'f4')!.to = 'nope'
+  await saveModel(f, r.model)
+  const bad = await run(dir, 'validate', f)
+  expect(bad.code).toBe(1)
+  expect(bad.stdout).toMatch(/^error /m)
+}, 30000)
+
+test('render writes README.md and diagram.svg; refuses on errors', async () => {
+  const f = await modelFolder()
+  expect((await run(dir, 'render', f)).code).toBe(0)
+  expect(await fs.readFile(path.join(f, 'diagram.svg'), 'utf8')).toContain('data-tf-id="api-gw"')
+  await fs.stat(path.join(f, 'README.md'))
+  const r = await loadModel(f)
+  if (!r.ok) throw new Error('x')
+  r.model.flows.find(x => x.id === 'f4')!.to = 'nope'
+  await saveModel(f, r.model)
+  expect((await run(dir, 'render', f)).code).toBe(1)
+}, 30000)
+
+test('await-review times out, then returns the pending round repeatedly', async () => {
+  const f = await modelFolder()
+  const t = await run(dir, 'await-review', f, '--timeout', '1')
+  expect(t.code).toBe(2)
+  expect(t.stdout.trim()).toBe('{"status":"timeout"}')
+  const s = await submit(f, { type: 'comments', comments: [{ id: 'c1', target: { type: 'canvas', x: 1, y: 2 }, text: 'hi' }], triage: [] })
+  expect(s.ok).toBe(true)
+  for (let i = 0; i < 2; i++) {
+    const r = await run(dir, 'await-review', f, '--timeout', '5')
+    expect(r.code).toBe(0)
+    const out = JSON.parse(r.stdout)
+    expect(out).toMatchObject({ status: 'submitted', round: 1, stage: 'model', type: 'comments' })
+    expect(out.comments).toHaveLength(1)
+    expect(out.previousDecisions).toBeUndefined()
+  }
+}, 60000)
