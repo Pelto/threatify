@@ -76,6 +76,8 @@ export function Diagram(props: DiagramProps) {
   }
 
   const onPointerDown = (e: React.PointerEvent) => {
+    suppressClick.current = false
+    if (e.button !== 0) return
     const g = target(e)
     if (!g || g.dataset.tfKind !== 'element') return
     const id = g.dataset.tfId!

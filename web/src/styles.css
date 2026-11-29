@@ -54,3 +54,10 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: br
 .chip-auth { color: var(--accent); border-color: var(--accent); }
 .chip-verified { color: var(--ok); border-color: var(--ok); }
 .chip-asserted { color: var(--warn); border-color: var(--warn); }
+
+/* Selection: strong accent outline and glow, readable in light and dark */
+.diagram-svg .tf-root .tf-selected .tf-node-shape { stroke: var(--sel); stroke-width: 4; fill: color-mix(in srgb, var(--sel) 16%, var(--node)); }
+.diagram-svg .tf-root .tf-selected.tf-store .tf-node-shape { fill: none; }
+.diagram-svg .tf-root .tf-selected .tf-edge-line { stroke: var(--sel); stroke-width: 4; }
+.diagram-svg .tf-root .tf-boundary.tf-selected rect { stroke: var(--sel); stroke-width: 4; stroke-dasharray: none; }
+.diagram-svg .tf-root .tf-selected { filter: drop-shadow(0 0 5px var(--sel)); }

@@ -49,6 +49,21 @@ describe('Diagram', () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
+  it('ignores non-primary buttons for dragging', async () => {
+    const model = await example()
+    const onNudge = vi.fn()
+    const { container } = render(<Diagram model={model} layout={defaultLayoutState(model)} {...handlers} onNudge={onNudge} />)
+    const g = await vi.waitFor(() => {
+      const el = container.querySelector('g[data-tf-id="orders-fn"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.pointerDown(g, { clientX: 10, clientY: 10, pointerId: 1, button: 2 })
+    fireEvent.pointerMove(g, { clientX: 40, clientY: 25, pointerId: 1 })
+    fireEvent.pointerUp(g, { clientX: 40, clientY: 25, pointerId: 1 })
+    expect(onNudge).not.toHaveBeenCalled()
+  })
+
   it('renders pins in the overlay', async () => {
     const model = await example()
     const { container } = render(

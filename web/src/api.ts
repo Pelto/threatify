@@ -20,7 +20,13 @@ export class ApiError extends Error {
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin', ...init })
   const text = await res.text()
-  const body = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+  let body: Record<string, unknown> = {}
+  try {
+    body = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+  } catch {
+    if (res.ok) throw new ApiError(res.status, 'invalid JSON response')
+    throw new ApiError(res.status, `HTTP ${res.status}`)
+  }
   if (!res.ok) {
     throw new ApiError(res.status, String(body.error ?? `HTTP ${res.status}`), (body.issues as Issue[] | undefined) ?? [])
   }
@@ -43,8 +49,14 @@ export function connectChanges(onChange: () => void): () => void {
   let ws: WebSocket | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let closed = false
+  let everOpened = false
   const open = () => {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)
+    ws.onopen = () => {
+      // events sent while the socket was down are lost, so resync after a reconnect
+      if (everOpened) onChange()
+      everOpened = true
+    }
     ws.onmessage = () => onChange()
     ws.onclose = () => {
       if (!closed) timer = setTimeout(open, 1000)
