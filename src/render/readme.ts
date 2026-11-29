@@ -1,0 +1,189 @@
+import { stringify } from 'yaml'
+import { parseFileRef } from '../model/fileref.js'
+import { permalink } from '../model/permalink.js'
+import type { Evidence, Model, Threat } from '../model/schema.js'
+import type { RoundInfo } from '../review/store.js'
+import { boundariesCrossed } from './graph.js'
+
+/** Escapes characters that could inject HTML or break inline Markdown text. */
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** Escapes text for a single-line Markdown table cell. */
+function cell(s: string | undefined): string {
+  if (s === undefined) return ''
+  return esc(s).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+}
+
+const oneLine = (s: string): string => esc(s).replace(/\s*\r?\n\s*/g, ' ')
+
+function table(header: string[], rows: string[][]): string {
+  const lines = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`]
+  for (const r of rows) lines.push(`| ${r.join(' | ')} |`)
+  return lines.join('\n')
+}
+
+function fence(body: string, lang: string): string {
+  const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map(m => m.length))
+  const f = '`'.repeat(Math.max(3, longest + 1))
+  return `${f}${lang}\n${body}\n${f}`
+}
+
+function evidenceLine(model: Model, e: Evidence): string {
+  switch (e.kind) {
+    case 'file': {
+      const ref = parseFileRef(e.ref)
+      if (!ref) return `\`code\` ${esc(e.ref)}`
+      const repo = model.scope.repos.find(r => r.name === ref.repo)
+      const link = repo ? permalink(repo.remote, repo.commit, ref.path, ref.start, ref.end) : null
+      const text = esc(e.ref).replace(/\[/g, '\\[').replace(/\]/g, '\\]')
+      const dirty = repo?.dirty.includes(ref.path) ? ' (uncommitted)' : ''
+      return `\`code\` ${link ? `[${text}](${link})` : esc(e.ref)}${dirty}`
+    }
+    case 'resource':
+      return `\`resource\` \`${e.id}\``
+    case 'verified':
+      return `\`verified\` ${oneLine(e.method)}: ${oneLine(e.description)}${e.command ? ` \`${e.command}\`` : ''}`
+    case 'asserted':
+      return `\`asserted\` ${oneLine(e.reason)}`
+  }
+}
+
+function evidenceBlock(model: Model, list: Evidence[]): string[] {
+  return ['Evidence:', '', ...list.map(e => `- ${evidenceLine(model, e)}`)]
+}
+
+const STATUS_GROUPS: [Threat['status'], string][] = [
+  ['open', 'Open'],
+  ['mitigate', 'Mitigate'],
+  ['accepted', 'Accepted'],
+  ['not-applicable', 'Not applicable'],
+  ['mitigated', 'Mitigated'],
+]
+
+function renderThreat(model: Model, t: Threat): string {
+  const out = [`#### ${t.id} · ${oneLine(t.title)}`, '', esc(t.narrative.trim()), '']
+  out.push(`STRIDE: ${t.stride.join(', ')}`, '')
+  out.push(`Likelihood: ${t.likelihood} · Impact: ${t.impact} · Targets: ${t.targets.map(esc).join(', ')}`, '')
+  if (t.rationale) out.push(`Rationale: ${oneLine(t.rationale)}`, '')
+  if (t.existingControls.length) {
+    out.push('Existing controls:', '')
+    for (const c of t.existingControls) {
+      out.push(`- ${oneLine(c.description)}`)
+      for (const e of c.evidence) out.push(`  - ${evidenceLine(model, e)}`)
+    }
+    out.push('')
+  }
+  out.push(...evidenceBlock(model, t.evidence))
+  return out.join('\n')
+}
+
+function corrections(rounds: RoundInfo[]): string[] {
+  const lines: string[] = []
+  for (const r of [...rounds].sort((a, b) => a.round - b.round)) {
+    if (!r.proposal || !r.decisions) continue
+    const items = new Map(r.proposal.items.map(i => [i.id, i]))
+    for (const d of r.decisions.decisions) {
+      const item = items.get(d.item)
+      if (!item) continue
+      if (item.kind === 'change' && d.decision === 'accept') {
+        lines.push(`Round ${r.round}: ${oneLine(item.reason)}`)
+      } else if (item.kind === 'pushback' && d.decision === 'override') {
+        lines.push(
+          `Round ${r.round} (override): ${oneLine(item.reason)}${d.reason ? ` — user: ${oneLine(d.reason)}` : ''}`,
+        )
+      } else if (item.kind === 'pushback' && d.decision === 'accept') {
+        lines.push(`Round ${r.round} (agent pushback upheld): ${oneLine(item.message ?? item.reason)}`)
+      }
+    }
+  }
+  return lines
+}
+
+export function renderReadme(model: Model, rounds: RoundInfo[], opts: { diagramFile: string }): string {
+  const counts: Record<string, number> = {}
+  for (const [s] of STATUS_GROUPS) counts[s] = model.threats.filter(t => t.status === s).length
+  const front = stringify({
+    title: model.title,
+    date: model.scope.date,
+    environment: model.scope.environment,
+    repos: model.scope.repos.map(r => `${r.name}@${r.commit.slice(0, 12)}`),
+    request: model.scope.request,
+    threats: counts,
+  })
+
+  const sections: string[] = [`---\n${front}---`]
+  sections.push(`# ${oneLine(model.title)}`, esc(model.scope.interpretation.trim()), `![diagram](${opts.diagramFile})`)
+
+  const boundaryOf = new Map(model.elements.map(e => [e.id, e.boundary]))
+  sections.push(
+    '## Elements',
+    table(
+      ['id', 'name', 'kind', 'tech', 'boundary', 'principal', 'auth checkpoint'],
+      model.elements.map(e => [
+        cell(e.id), cell(e.name), e.kind, cell(e.tech), cell(e.boundary), cell(e.principal),
+        e.authCheckpoint ? '✓' : '',
+      ]),
+    ),
+    '## Flows',
+    table(
+      ['id', 'from', 'to', 'label', 'protocol', 'authn', 'classification', 'crosses'],
+      model.flows.map(f => {
+        const a = boundaryOf.get(f.from)
+        const b = boundaryOf.get(f.to)
+        const crossed = a !== undefined && b !== undefined ? boundariesCrossed(model, a, b) : []
+        return [
+          cell(f.id), cell(f.from), cell(f.to), cell(f.label), cell(f.protocol), cell(f.authn),
+          cell(f.data?.classification), cell(crossed.join(', ')),
+        ]
+      }),
+    ),
+    '## Boundaries',
+    table(
+      ['id', 'name', 'kind', 'parent', 'provider/native'],
+      model.boundaries.map(b => [
+        cell(b.id), cell(b.name), b.kind, cell(b.parent),
+        cell([b.provider, b.native].filter(Boolean).join(' / ')),
+      ]),
+    ),
+  )
+
+  sections.push('## Principals')
+  if (!model.principals.length) sections.push('None.')
+  for (const p of model.principals) {
+    const out = [`### ${esc(p.name ?? p.id)} (${esc(p.id)})`, '', `Kind: ${esc(p.kind)}${p.provider ? ` · Provider: ${esc(p.provider)}` : ''}`, '']
+    out.push('Trust:', '', ...(p.trust.length ? p.trust.map(t => `- ${esc(t)}`) : ['- None']), '')
+    out.push('Permissions:', '')
+    if (!p.permissions.length) out.push('- None')
+    for (const g of p.permissions) {
+      const note = g.note ? ` — ${oneLine(g.note)}` : ''
+      out.push(`- ${g.broad ? '⚠ ' : ''}${g.actions.map(a => `\`${a}\``).join(', ')} on ${g.resources.map(r => `\`${r}\``).join(', ')}${note}`)
+    }
+    sections.push(out.join('\n'))
+  }
+
+  sections.push('## Threats')
+  if (!model.threats.length) sections.push('None.')
+  for (const [status, heading] of STATUS_GROUPS) {
+    const ts = model.threats.filter(t => t.status === status)
+    if (!ts.length) continue
+    sections.push(`### ${heading}`, ...ts.map(t => renderThreat(model, t)))
+  }
+
+  sections.push('## Mitigations')
+  if (!model.mitigations.length) sections.push('None.')
+  for (const m of model.mitigations) {
+    const targets = m.targets.length ? ` — targets ${m.targets.map(esc).join(', ')}` : ''
+    sections.push(
+      `- [ ] **${m.id} · ${oneLine(m.title)}** (${m.priority}) — addresses ${m.threats.join(', ')}${targets} — ${oneLine(m.description)}` +
+        `${m.owner ? ` — owner: ${oneLine(m.owner)}` : ''}\n\n${fence(m.change, 'change').split('\n').map(l => `  ${l}`).join('\n')}`,
+    )
+  }
+
+  sections.push('## Corrections made during review')
+  const cs = corrections(rounds)
+  sections.push(cs.length ? cs.map(c => `- ${c}`).join('\n') : 'None.')
+
+  return sections.join('\n\n') + '\n'
+}
