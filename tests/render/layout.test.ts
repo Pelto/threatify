@@ -2,7 +2,7 @@ import { beforeAll, expect, test } from 'vitest'
 import { loadModel } from '../../src/model/io.js'
 import type { Model } from '../../src/model/schema.js'
 import { buildVisibleGraph } from '../../src/render/graph.js'
-import { layoutDiagram, type PositionedDiagram, type Rect } from '../../src/render/layout.js'
+import { labelSize, layoutDiagram, type PositionedDiagram, type Rect } from '../../src/render/layout.js'
 import { defaultLayoutState } from '../../src/render/layoutState.js'
 
 let model: Model
@@ -67,4 +67,27 @@ test('empty boundaries are omitted', async () => {
   g.edges = g.edges.filter(e => e.id !== 'f4')
   const r = await layoutDiagram(g, defaultLayoutState(model))
   expect(r.boundaries.find(b => b.id === 'vpc')).toBeUndefined()
+})
+
+test('edge labels do not overlap nodes', () => {
+  for (const e of d.edges) {
+    const { width, height } = labelSize(e.label)
+    const box = { x: e.labelPos.x - width / 2, y: e.labelPos.y - height / 2, width, height }
+    for (const n of d.nodes) {
+      const overlap = box.x < n.x + n.width && box.x + box.width > n.x && box.y < n.y + n.height && box.y + box.height > n.y
+      expect(overlap, `${e.id} label overlaps ${n.id}`).toBe(false)
+    }
+  }
+})
+
+test('a model id of "root" does not collide with the ELK root', async () => {
+  const m = structuredClone(model)
+  m.boundaries.push({ id: 'root', name: 'Root', kind: 'network', parent: 'aws-prod', evidence: m.boundaries[2]!.evidence })
+  m.elements.find(e => e.id === 'orders-fn')!.boundary = 'root'
+  const state = defaultLayoutState(m)
+  const r = await layoutDiagram(buildVisibleGraph(m, state), state)
+  const b = r.boundaries.find(x => x.id === 'root')!
+  expect(inside(r.nodes.find(x => x.id === 'orders-fn')!, b)).toBe(true)
+  expect(inside(b, r.boundaries.find(x => x.id === 'aws-prod')!)).toBe(true)
+  for (const e of r.edges) expect(dist(e.points[0]!, r.nodes.find(n => n.id === e.from)!)).toBeLessThan(1)
 })

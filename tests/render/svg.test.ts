@@ -5,7 +5,7 @@ import type { Model } from '../../src/model/schema.js'
 import { buildVisibleGraph } from '../../src/render/graph.js'
 import { layoutDiagram, type PositionedDiagram } from '../../src/render/layout.js'
 import { defaultLayoutState } from '../../src/render/layoutState.js'
-import { renderSvg, threatBadges } from '../../src/render/svg.js'
+import { renderSvg, STYLE, threatBadges } from '../../src/render/svg.js'
 
 let model: Model
 let d: PositionedDiagram
@@ -67,4 +67,23 @@ test('threatBadges collapse onto a merged node with the worst severity', () => {
   const g = buildVisibleGraph(model, { expanded: [], nudges: {} })
   const b = threatBadges(model, g).find(x => x.target === 'orders-system')!
   expect(b).toEqual({ target: 'orders-system', text: '2', severity: 'high' })
+})
+
+const rules = () => [...STYLE.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(m => m[1]!.trim()).filter(sel => !sel.startsWith('@media'))
+
+test('every style selector is scoped under .tf-root', () => {
+  expect(rules().length).toBeGreaterThan(10)
+  for (const sel of rules()) for (const part of sel.split(',')) expect(part.trim().startsWith('.tf-root')).toBe(true)
+})
+
+test('highlight and selection classes style edge lines and arrowheads', () => {
+  for (const c of ['tf-added', 'tf-changed', 'tf-removed', 'tf-selected']) {
+    expect(rules().some(r => r.includes(`.${c}`) && r.includes('.tf-edge-line'))).toBe(true)
+    expect(rules().some(r => r.includes(`.${c}`) && r.includes('.tf-arrow'))).toBe(true)
+  }
+  expect(renderSvg(d)).toContain('class="tf-arrow"')
+})
+
+test('store hit rect is clickable', () => {
+  expect(renderSvg(d)).toContain('pointer-events="all"')
 })

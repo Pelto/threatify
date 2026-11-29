@@ -37,7 +37,15 @@ type ElkEdge = {
   sources: string[]
   targets: string[]
   container?: string
+  labels?: { text: string; width: number; height: number; x?: number; y?: number }[]
   sections?: { startPoint: Point; endPoint: Point; bendPoints?: Point[] }[]
+}
+
+const ROOT_ID = '__tf_root__'
+
+/** Estimated edge label box (11px text); used both to reserve space in ELK and by tests. */
+export function labelSize(text: string): { width: number; height: number } {
+  return { width: Math.ceil(text.length * 6.5) + 4, height: 14 }
 }
 
 // NodeNext types the CJS `export =` default as the namespace; at runtime it is the constructor.
@@ -67,12 +75,15 @@ export async function layoutDiagram(graph: VisibleGraph, state: LayoutState): Pr
     })
   }
   const root: ElkNode = {
-    id: 'root',
+    id: ROOT_ID,
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
       'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
       'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '90',
+      'elk.spacing.nodeNode': '40',
+      'elk.spacing.edgeLabel': '6',
     },
     children: [],
     edges: [],
@@ -85,7 +96,9 @@ export async function layoutDiagram(graph: VisibleGraph, state: LayoutState): Pr
     const parent = elkB.get(n.boundary) ?? root
     parent.children!.push({ id: n.id, width: NODE_W, height: NODE_H })
   }
-  for (const e of graph.edges) root.edges!.push({ id: e.id, sources: [e.from], targets: [e.to] })
+  for (const e of graph.edges) root.edges!.push({
+    id: e.id, sources: [e.from], targets: [e.to], labels: [{ text: e.label, ...labelSize(e.label) }],
+  })
 
   const laid = (await elk.layout(root)) as ElkNode
 
@@ -99,7 +112,7 @@ export async function layoutDiagram(graph: VisibleGraph, state: LayoutState): Pr
     }
   }
   walk(laid, 0, 0)
-  abs.set('root', { x: 0, y: 0, width: laid.width ?? 0, height: laid.height ?? 0 })
+  const rootRect: Rect = { x: 0, y: 0, width: laid.width ?? 0, height: laid.height ?? 0 }
 
   const boundaryRects = new Map<string, Rect>()
   const outBoundaries: PositionedBoundary[] = boundaries.map(b => {
@@ -133,7 +146,7 @@ export async function layoutDiagram(graph: VisibleGraph, state: LayoutState): Pr
       points = [clipToRect(center(from), center(to), from), clipToRect(center(to), center(from), to)]
     } else {
       const elkEdge = elkEdges.get(e.id)
-      const origin = abs.get(elkEdge?.container ?? 'root') ?? { x: 0, y: 0 }
+      const origin = (elkEdge?.container && elkEdge.container !== ROOT_ID ? abs.get(elkEdge.container) : rootRect) ?? rootRect
       const s = elkEdge?.sections?.[0]
       points = s
         ? [s.startPoint, ...(s.bendPoints ?? []), s.endPoint].map(p => ({ x: p.x + origin.x, y: p.y + origin.y }))
@@ -144,7 +157,12 @@ export async function layoutDiagram(graph: VisibleGraph, state: LayoutState): Pr
       const p = r && firstBorderHit(points, r)
       return p ? [{ ...p, boundary: id }] : []
     })
-    return { ...e, points, labelPos: labelPosition(points), crossings }
+    const l = !nudged.has(e.from) && !nudged.has(e.to) ? elkEdges.get(e.id)?.labels?.[0] : undefined
+    const o = abs.get(elkEdges.get(e.id)?.container ?? '') ?? rootRect
+    const labelPos = l?.x !== undefined && l.y !== undefined
+      ? { x: o.x + l.x + l.width / 2, y: o.y + l.y + l.height / 2 }
+      : labelPosition(points)
+    return { ...e, points, labelPos, crossings }
   })
 
   let maxX = laid.width ?? 0
