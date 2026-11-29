@@ -1,5 +1,5 @@
 import { checkIntegrity } from '../model/integrity.js'
-import { hasErrors, type Issue } from '../model/issues.js'
+import type { Issue } from '../model/issues.js'
 import { ENTITY_COLLECTION, ENTITY_SCHEMA, ScopeSchema, type Model } from '../model/schema.js'
 import type { Decision, Op, Proposal } from './schema.js'
 
@@ -8,7 +8,12 @@ type Entity = { id: string; evidence: unknown[] }
 
 const err = (code: string, path: string, message: string): Issue => ({ level: 'error', code, path, message })
 
-function applyOp(model: Model, op: Op, path: string, asserted: unknown | undefined): Issue | undefined {
+// Mitigations have no evidence field, so an override applies their ops without asserted evidence.
+function appendAsserted(entity: Entity, asserted: (() => unknown) | undefined): void {
+  if (asserted && Array.isArray(entity.evidence)) entity.evidence.push(asserted())
+}
+
+function applyOp(model: Model, op: Op, path: string, asserted: (() => unknown) | undefined): Issue | undefined {
   if (op.entity === 'scope') {
     if (op.op !== 'update') return err('bad-op', path, 'scope only supports update')
     const parsed = ScopeSchema.safeParse({ ...model.scope, ...op.set })
@@ -24,7 +29,7 @@ function applyOp(model: Model, op: Op, path: string, asserted: unknown | undefin
     const parsed = schema.safeParse(op.value)
     if (!parsed.success) return err('invalid-entity', path, parsed.error.message)
     const entity = parsed.data as Entity
-    if (asserted) entity.evidence.push(asserted)
+    appendAsserted(entity, asserted)
     list.push(entity)
     return undefined
   }
@@ -33,10 +38,11 @@ function applyOp(model: Model, op: Op, path: string, asserted: unknown | undefin
     list.splice(index, 1)
     return undefined
   }
+  if ('id' in op.set) return err('id-immutable', path, 'ids are stable and cannot be changed by update')
   const parsed = schema.safeParse({ ...list[index], ...op.set })
   if (!parsed.success) return err('invalid-entity', path, parsed.error.message)
   const entity = parsed.data as Entity
-  if (asserted) entity.evidence.push(asserted)
+  appendAsserted(entity, asserted)
   list[index] = entity
   return undefined
 }
@@ -62,18 +68,20 @@ export function applyDecisions(model: Model, proposal: Proposal, decisions: Deci
   }
   if (issues.length) return { ok: false, issues }
 
+  const key = (i: Issue) => `${i.code}\0${i.path}\0${i.message}`
+  const baseline = new Set(checkIntegrity(model).map(key))
   const next = structuredClone(model)
   for (const item of proposal.items) {
     const d = byItem.get(item.id)![0]!
     const applies = d.decision === 'override' || (d.decision === 'accept' && item.kind === 'change')
     if (!applies) continue
-    const asserted = d.decision === 'override' ? { kind: 'asserted', reason: d.reason, by: 'user', at: decidedAt } : undefined
+    const asserted = d.decision === 'override' ? () => ({ kind: 'asserted', reason: d.reason, by: 'user', at: decidedAt }) : undefined
     for (const [n, op] of item.ops.entries()) {
       const issue = applyOp(next, op, `items.${item.id}.ops.${n}`, asserted)
       if (issue) return { ok: false, issues: [issue] }
     }
-    const broken = checkIntegrity(next).filter(i => i.level === 'error')
-    if (hasErrors(broken)) {
+    const broken = checkIntegrity(next).filter(i => i.level === 'error' && !baseline.has(key(i)))
+    if (broken.length) {
       return { ok: false, issues: broken.map(i => ({ ...i, message: `${item.id}: ${i.message}` })) }
     }
   }

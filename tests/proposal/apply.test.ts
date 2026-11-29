@@ -96,3 +96,28 @@ test('ProposalSchema rejects pushback without evidence', () => {
   expect(ProposalSchema.safeParse(p).success).toBe(false)
   expect(ProposalSchema.safeParse(flowItem('pushback')).success).toBe(true)
 })
+
+test('override that adds a mitigation applies without evidence', () => {
+  const p: Proposal = {
+    round: 1,
+    items: [{
+      id: 'p1', kind: 'pushback', reason: 'r', message: 'm', evidence: [{ kind: 'file', ref: 'a.ts:1' }],
+      ops: [{ op: 'add', entity: 'mitigation', value: { id: 'M99', title: 't', threats: [base.threats[0]!.id], description: 'd', change: 'c', priority: 'low' } }],
+    }],
+  }
+  const r = applyDecisions(base, p, [{ item: 'p1', decision: 'override', reason: 'why' }], AT)
+  expect(r.ok && r.model.mitigations.some(m => m.id === 'M99')).toBe(true)
+})
+
+test('update cannot change an id', () => {
+  const p: Proposal = { round: 1, items: [{ id: 'i1', kind: 'change', reason: 'r', ops: [{ op: 'update', entity: 'element', id: 'orders-fn', set: { id: 'x' } }] }] }
+  const r = applyDecisions(base, p, [{ item: 'i1', decision: 'accept' }], AT)
+  expect(!r.ok && r.issues.map(i => [i.code, i.path])).toEqual([['id-immutable', 'items.i1.ops.0']])
+})
+
+test('pre-existing integrity errors are not blamed on an item', () => {
+  const broken = structuredClone(base)
+  broken.flows.find(f => f.id === 'f4')!.to = 'nope'
+  const r = applyDecisions(broken, move, [{ item: 'i1', decision: 'accept' }], AT)
+  expect(r.ok).toBe(true)
+})
