@@ -224,7 +224,7 @@ threats:
       - S
       - E
     checklistRef:
-      - aws.apigateway.authorizer-cache
+      - AWS-APIGW-01
     narrative: >-
       The authorizer caches its result for 300 seconds, keyed on the token. A
       token that is revoked or a user that is disabled keeps access to every
