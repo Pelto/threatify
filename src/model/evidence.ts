@@ -59,7 +59,9 @@ export async function checkEvidence(model: Model, folder: string, root: string, 
       if (dirty) {
         push('warning', 'dirty-evidence', p, `${ref.path} had uncommitted changes when the model was made; checked against the working tree`)
         try {
-          content = await fs.readFile(path.join(repoPath, ref.path), 'utf8')
+          const realRoot = await fs.realpath(repoPath)
+          const realFile = await fs.realpath(path.join(repoPath, ref.path))
+          content = realFile.startsWith(realRoot + path.sep) ? await fs.readFile(realFile, 'utf8') : null
         } catch {
           content = null
         }

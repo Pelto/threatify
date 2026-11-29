@@ -94,6 +94,15 @@ describe('checkEvidence', () => {
     expect(over.map(i => i.code)).toEqual(['dirty-evidence', 'line-out-of-range'])
   })
 
+  it('rejects traversal refs and dirty symlinks escaping the repo', async () => {
+    expect((await run(withEvidence(base, file('acme/orders-api/../../x:1')))).map(i => i.code)).toEqual(['bad-file-ref'])
+    await fs.writeFile(path.join(tmp, 'outside.txt'), 'a\nb\n')
+    await fs.symlink(path.join(tmp, 'outside.txt'), path.join(repo, 'link.txt'))
+    base.scope.repos[0]!.dirty = ['link.txt']
+    const issues = await run(withEvidence(base, file('acme/orders-api/link.txt:1')))
+    expect(issues.map(i => i.code)).toEqual(['dirty-evidence', 'file-not-found'])
+  })
+
   it('checks existing controls with a precise path', async () => {
     base.threats = [
       {

@@ -14,3 +14,8 @@ test('rejects malformed input', () => {
   expect(parseFileRef('acme/orders-api/a.ts:0')).toBeNull()
   expect(parseFileRef('acme/orders-api/a.ts:x')).toBeNull()
 })
+test('rejects traversal and absolute paths', () => {
+  expect(parseFileRef('acme/orders-api/../../x:1')).toBeNull()
+  expect(parseFileRef('acme/orders-api/a/../b.ts:1')).toBeNull()
+  expect(parseFileRef('acme/orders-api//etc/passwd:1')).toBeNull()
+})
