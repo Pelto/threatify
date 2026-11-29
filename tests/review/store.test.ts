@@ -70,7 +70,7 @@ test('invalid proposal yaml gives proposalIssues; decide fails and writes nothin
 test('accepted triage without rationale fails and creates no round', async () => {
   const r = await submit(dir, { type: 'comments', comments: [], triage: [{ threat: 'T1', status: 'accepted' }] })
   expect(r.ok === false && r.issues.some(i => i.code === 'missing-rationale')).toBe(true)
-  await expect(fs.stat(path.join(dir, 'review'))).rejects.toThrow()
+  expect((await fs.readdir(path.join(dir, 'review'))).filter(n => n.startsWith('round-'))).toEqual([])
 })
 
 test('unknown targets and threats are rejected', async () => {
@@ -89,4 +89,31 @@ test('malformed comments.json is skipped but still counted for numbering', async
 test('stage-change moves stage', async () => {
   await submit(dir, { type: 'stage-change', toStage: 'threats', comments: [], triage: [] })
   expect((await status()).stage).toBe('threats')
+})
+
+test('concurrent submits: one wins, one conflicts, one round dir', async () => {
+  const rs = await Promise.allSettled([submit(dir, comment), submit(dir, comment)])
+  expect(rs.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+  const bad = rs.find(r => r.status === 'rejected') as PromiseRejectedResult
+  expect(bad.reason).toBeInstanceOf(ConflictError)
+  expect((await fs.readdir(path.join(dir, 'review'))).filter(n => n.startsWith('round-'))).toEqual(['round-01'])
+})
+
+test('concurrent decides: one wins, one conflicts', async () => {
+  await submit(dir, comment)
+  await fs.writeFile(path.join(dir, 'review/round-01/proposal.yaml'), proposalYaml)
+  const d = [{ item: 'i1', decision: 'accept' as const }]
+  const rs = await Promise.allSettled([decide(dir, 1, d), decide(dir, 1, d)])
+  expect(rs.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+  expect((rs.find(r => r.status === 'rejected') as PromiseRejectedResult).reason).toBeInstanceOf(ConflictError)
+})
+
+test('decide rejected by applyDecisions leaves model bytes and writes no decisions.json', async () => {
+  await submit(dir, comment)
+  await fs.writeFile(path.join(dir, 'review/round-01/proposal.yaml'), proposalYaml)
+  const before = await fs.readFile(path.join(dir, 'model.yaml'))
+  const r = await decide(dir, 1, [{ item: 'i1', decision: 'override' }])
+  expect(r.ok).toBe(false)
+  expect(await fs.readFile(path.join(dir, 'model.yaml'))).toEqual(before)
+  await expect(fs.stat(path.join(dir, 'review/round-01/decisions.json'))).rejects.toThrow()
 })

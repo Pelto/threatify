@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parseDocument } from 'yaml'
@@ -65,14 +66,68 @@ const err = (code: string, p: string, message: string): Issue => ({ level: 'erro
 const zodIssues = (e: z.ZodError, code: string, file: string): Issue[] =>
   e.issues.map(i => err(code, [file, ...i.path].join('.'), i.message))
 
+const tmpName = (file: string) => path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`)
+
 async function writeFileAtomic(file: string, text: string): Promise<void> {
-  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
+  const tmp = tmpName(file)
   try {
     await fs.writeFile(tmp, text)
     await fs.rename(tmp, file)
   } catch (e) {
     await fs.rm(tmp, { force: true })
     throw e
+  }
+}
+
+const chains = new Map<string, Promise<unknown>>()
+const STALE_MS = 30_000
+const RETRY_MS = 50
+const WAIT_MS = 2_000
+
+async function acquireLockFile(lock: string): Promise<void> {
+  const deadline = Date.now() + WAIT_MS
+  for (;;) {
+    try {
+      const h = await fs.open(lock, 'wx')
+      await h.close()
+      return
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    }
+    try {
+      const st = await fs.stat(lock)
+      if (Date.now() - st.mtimeMs > STALE_MS) {
+        await fs.rm(lock, { force: true })
+        continue
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw e
+    }
+    if (Date.now() >= deadline) throw new ConflictError('review is locked by another operation')
+    await new Promise(r => setTimeout(r, RETRY_MS))
+  }
+}
+
+/** Serialises mutating operations: per-folder promise chain in-process plus review/.lock across processes. */
+async function withReviewLock<T>(folder: string, fn: () => Promise<T>): Promise<T> {
+  const key = path.resolve(folder)
+  const prev = chains.get(key) ?? Promise.resolve()
+  const run = prev.catch(() => undefined).then(async () => {
+    await fs.mkdir(reviewDir(folder), { recursive: true })
+    const lock = path.join(reviewDir(folder), '.lock')
+    await acquireLockFile(lock)
+    try {
+      return await fn()
+    } finally {
+      await fs.rm(lock, { force: true })
+    }
+  })
+  chains.set(key, run)
+  try {
+    return await run
+  } finally {
+    if (chains.get(key) === run) chains.delete(key)
   }
 }
 
@@ -200,7 +255,7 @@ function validateTargets(model: Model, input: SubmitInput): Issue[] {
   return issues
 }
 
-export async function submit(
+async function submitLocked(
   folder: string,
   input: { type: Submission['type']; toStage?: Stage; comments: Comment[]; triage: Triage[] },
   now: Date = new Date(),
@@ -239,20 +294,14 @@ export async function submit(
     comments: data.comments,
     triage: data.triage,
   }
-  await fs.mkdir(reviewDir(folder), { recursive: true })
   const dir = path.join(reviewDir(folder), roundName(round))
-  try {
-    await fs.mkdir(dir) // non-recursive: claims the round, so a concurrent submit conflicts
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new ConflictError(`${roundName(round)} already exists`)
-    throw e
-  }
-  if (data.triage.length > 0) await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(model))
+  await fs.mkdir(dir, { recursive: true })
   await writeFileAtomic(path.join(dir, 'comments.json'), JSON.stringify(submission, null, 2) + '\n')
+  if (data.triage.length > 0) await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(model))
   return { ok: true, submission }
 }
 
-export async function decide(
+async function decideLocked(
   folder: string,
   round: number,
   decisions: Decision[],
@@ -273,7 +322,37 @@ export async function decide(
   if (!applied.ok) return { ok: false, issues: applied.issues }
 
   const record: Decisions = { round, decidedAt, decisions }
-  await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(applied.model))
-  await writeFileAtomic(path.join(latest.dir, 'decisions.json'), JSON.stringify(record, null, 2) + '\n')
+  const modelFile = path.join(folder, 'model.yaml')
+  const decisionsFile = path.join(latest.dir, 'decisions.json')
+  const tmpModel = tmpName(modelFile)
+  const tmpDecisions = tmpName(decisionsFile)
+  try {
+    await fs.writeFile(tmpModel, serializeModel(applied.model))
+    await fs.writeFile(tmpDecisions, JSON.stringify(record, null, 2) + '\n')
+    // Residual window accepted: a crash between these two back-to-back renames leaves
+    // the model updated without decisions.json.
+    await fs.rename(tmpModel, modelFile)
+    await fs.rename(tmpDecisions, decisionsFile)
+  } finally {
+    await fs.rm(tmpModel, { force: true })
+    await fs.rm(tmpDecisions, { force: true })
+  }
   return { ok: true }
+}
+
+export function submit(
+  folder: string,
+  input: { type: Submission['type']; toStage?: Stage; comments: Comment[]; triage: Triage[] },
+  now: Date = new Date(),
+): Promise<{ ok: true; submission: Submission } | { ok: false; issues: Issue[] }> {
+  return withReviewLock(folder, () => submitLocked(folder, input, now))
+}
+
+export function decide(
+  folder: string,
+  round: number,
+  decisions: Decision[],
+  now: Date = new Date(),
+): Promise<{ ok: true } | { ok: false; issues: Issue[] }> {
+  return withReviewLock(folder, () => decideLocked(folder, round, decisions, now))
 }
