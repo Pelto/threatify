@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Issue } from '@core/model/issues.js'
 import type { Model } from '@core/model/schema.js'
 import type { Decision, Proposal } from '@core/proposal/schema.js'
+import { EvidenceList } from './EvidenceList.js'
 import { opLine } from '../proposalPreview.js'
 
 export type ProposalViewProps = {
@@ -52,7 +53,7 @@ export function ProposalView({ proposal, issues = [], model, onSubmit, onChange 
             {item.kind === 'pushback' && (
               <>
                 <p>{item.message}</p>
-                <ul className="evidence">{item.evidence?.map((e, n) => <li key={n}><code>{JSON.stringify(e)}</code></li>)}</ul>
+                <EvidenceList items={item.evidence ?? []} />
                 <button type="button" aria-pressed={d?.decision === 'accept'} onClick={() => set(item.id, 'accept')}>Agree</button>
                 <button type="button" aria-pressed={d?.decision === 'override'} onClick={() => set(item.id, 'override', d?.reason ?? '')}>Override</button>
                 {d?.decision === 'override' && (

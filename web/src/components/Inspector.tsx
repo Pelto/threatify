@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { boundariesCrossed, boundaryChain } from '@core/render/graph.js'
-import type { Evidence, Model } from '@core/model/schema.js'
+import type { Model } from '@core/model/schema.js'
 import type { Selection } from '../useWorkspace.js'
+import { EvidenceList } from './EvidenceList.js'
 
 /** A titled block in the side panel; Tasks 13-14 add more of these next to the Inspector. */
 export function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -10,30 +11,6 @@ export function Section({ title, children }: { title: string; children: ReactNod
       <h3>{title}</h3>
       {children}
     </section>
-  )
-}
-
-const EVIDENCE_LABEL = { file: 'code', resource: 'resource', verified: 'verified', asserted: 'asserted' } as const
-
-function evidenceText(e: Evidence): string {
-  switch (e.kind) {
-    case 'file': return e.ref
-    case 'resource': return e.id
-    case 'verified': return `${e.description} (${e.method}, ${e.at})`
-    case 'asserted': return e.reason
-  }
-}
-
-function EvidenceList({ items }: { items: Evidence[] }) {
-  return (
-    <ul className="evidence">
-      {items.map((e, i) => (
-        <li key={i} data-evidence={EVIDENCE_LABEL[e.kind]}>
-          <span className={`chip chip-${e.kind}`}>{EVIDENCE_LABEL[e.kind]}</span> <code>{evidenceText(e)}</code>
-          {'note' in e && e.note ? <span className="muted"> — {e.note}</span> : null}
-        </li>
-      ))}
-    </ul>
   )
 }
 

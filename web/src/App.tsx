@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import type { CommentTarget } from '@core/review/store.js'
 import type { PositionedDiagram } from '@core/render/layout.js'
 import { buildVisibleGraph } from '@core/render/graph.js'
 import { threatBadges } from '@core/render/svg.js'
@@ -6,8 +7,11 @@ import { Diagram } from './components/Diagram.js'
 import { Inspector, Section } from './components/Inspector.js'
 import { CommentBox, CommentPanel } from './components/CommentPanel.js'
 import { ProposalView } from './components/ProposalView.js'
+import { ThreatsTab } from './components/ThreatsTab.js'
+import { MitigationsTab } from './components/MitigationsTab.js'
 import { StageBar } from './components/StageBar.js'
 import { useComments } from './useComments.js'
+import { threatHighlight, useStageView } from './useStageView.js'
 import { useProposal } from './useProposal.js'
 import { useLayout, useWorkspace, type Selection } from './useWorkspace.js'
 
@@ -23,7 +27,10 @@ export function App() {
   const proposal = useProposal(live, state?.rounds ?? [], status)
   const previewing = proposal.preview?.ok ? proposal.preview : null
   const model = previewing?.model ?? live
-  const badges = useMemo(() => (model && layout ? threatBadges(model, buildVisibleGraph(model, layout)) : undefined), [model, layout])
+  const sv = useStageView(state?.current.stage, comments, setSelection)
+  const showBadges = sv.view === 'threats' || sv.view === 'mitigations'
+  const commentOn = (target: CommentTarget) => comments.setDraft({ target, label: target.id ?? 'the canvas' })
+  const badges = useMemo(() => (showBadges && model && layout ? threatBadges(model, buildVisibleGraph(model, layout)) : undefined), [showBadges, model, layout])
 
   if (!state) return <div className="boot">{error ? `Cannot reach the server: ${error}` : 'Loading…'}</div>
   const { issues, current } = state
@@ -32,7 +39,16 @@ export function App() {
     <div className="app">
       <header className="header">
         <span className="brand">Threatify</span>
-        <StageBar stage={current.stage} status={current.status} issues={issues} />
+        <StageBar
+          stage={current.stage}
+          status={current.status}
+          issues={issues}
+          view={sv.view}
+          comments={comments.pending}
+          triage={sv.triage}
+          onView={sv.setView}
+          onSubmit={c => void sv.submit(c)}
+        />
       </header>
       {error && <div className="banner-error" role="alert">Connection problem: {error}</div>}
       {layoutError && <div className="banner-error" role="alert">{layoutError}</div>}
@@ -44,7 +60,7 @@ export function App() {
               layout={layout}
               badges={badges}
               selected={selection?.id}
-              highlight={previewing?.highlight}
+              highlight={previewing?.highlight ?? threatHighlight(live, selection)}
               pins={comments.pins}
               onLayout={setDiagram}
               onSelect={setSelection}
@@ -60,7 +76,17 @@ export function App() {
           )}
         </div>
         <aside className="side">
-          <Section title="Inspector">{live && <Inspector model={live} selection={selection} />}</Section>
+          {sv.view === 'model' && <Section title="Inspector">{live && <Inspector model={live} selection={selection} />}</Section>}
+          {sv.view === 'threats' && live && (
+            <Section title="Threats">
+              <ThreatsTab model={live} pendingTriage={sv.triage} onTriage={sv.onTriage} onComment={commentOn} selected={selection?.kind === 'threat' ? selection.id : undefined} onSelect={id => sv.selectThreat(id)} />
+            </Section>
+          )}
+          {sv.view === 'mitigations' && live && (
+            <Section title="Mitigations">
+              <MitigationsTab model={live} onComment={commentOn} onSelectThreat={id => sv.selectThreat(id, true)} />
+            </Section>
+          )}
           <Section title="Your comments">
             {selection && comments.draft?.label !== selection.id && (
               <button type="button" onClick={() => comments.setDraft({ target: { type: selection.kind, id: selection.id }, label: selection.id })}>
@@ -68,7 +94,7 @@ export function App() {
               </button>
             )}
             {comments.draft && <CommentBox label={comments.draft.label} onSave={comments.add} onCancel={() => comments.setDraft(null)} />}
-            <CommentPanel pending={comments.pending} onRemove={comments.remove} onSend={() => void comments.send()} disabled={status !== 'awaiting-user'} />
+            <CommentPanel pending={comments.pending} onRemove={comments.remove} onSend={() => void sv.submit({ type: 'comments' })} disabled={status !== 'awaiting-user'} />
             {comments.error && <p className="banner-error" role="alert">{comments.error}</p>}
             {comments.issues.map((i, n) => <p key={n} className="banner-error">{i.message}</p>)}
           </Section>
@@ -89,7 +115,6 @@ export function App() {
               )}
             </Section>
           )}
-          {/* Task 14 adds threats and mitigations as further <Section>s here. */}
         </aside>
       </main>
     </div>

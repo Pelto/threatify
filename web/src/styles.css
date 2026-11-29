@@ -78,3 +78,26 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .comment-list button { padding: 0 6px; }
 .proposal input { width: 100%; margin: 4px 0; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
 .comment-box textarea { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+
+/* Stage tabs and actions */
+.tab { border: 0; background: none; padding: 0 2px; margin: 0; color: var(--muted); }
+.tab:disabled { opacity: .4; }
+.tab b { color: var(--fg); border-bottom: 2px solid var(--accent); padding-bottom: 2px; }
+
+/* Threat and mitigation cards */
+.sum { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; margin-bottom: 8px; }
+.c-h { color: var(--error); } .c-m { color: var(--warn); } .c-l { color: var(--muted); } .c-ok { color: var(--ok); }
+.threats h4 { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.thr { background: var(--bg-2); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; border-left: 4px solid var(--border); font-size: 12px; cursor: pointer; }
+.thr-h { border-left-color: var(--error); } .thr-m { border-left-color: var(--warn); } .thr-l { border-left-color: var(--muted); }
+.thr-ok { border-left-color: var(--ok); opacity: .75; } .thr-na { border-left-color: var(--border); opacity: .6; }
+.thr-selected { outline: 2px solid var(--accent); }
+.thr h5 { margin: 0 0 4px; font-size: 13px; }
+.thr p { margin: 4px 0; }
+.thr .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 4px; }
+.thr .btns { margin-top: 6px; }
+.thr .btns button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.pending-triage { color: var(--accent); }
+.rationale textarea { width: 100%; min-height: 48px; margin: 4px 0; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+.chip-link { cursor: pointer; background: none; margin: 1px 3px 1px 0; padding: 0 7px; color: var(--accent); border-color: var(--accent); }
+.change { white-space: pre-wrap; margin: 2px 0; font: 12px ui-monospace, monospace; background: var(--bg-3); padding: 6px; border-radius: 4px; }

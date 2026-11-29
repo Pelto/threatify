@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Point, PositionedDiagram } from '@core/render/layout.js'
-import type { Comment, CommentTarget } from '@core/review/store.js'
+import type { Comment, CommentTarget, Stage, Triage } from '@core/review/store.js'
 import { ApiError, submit } from './api.js'
 import type { Issue } from '@core/model/issues.js'
 import type { Model } from '@core/model/schema.js'
@@ -65,14 +65,17 @@ export function useComments(model: Model | null | undefined, round: number | und
     save([...pending, { id: `c${n}`, target: draft.target, text }])
     setDraft(null)
   }
-  const send = async () => {
+  /** Sends the pending comments plus `extra` (stage change, triage); resolves true when the server accepted it. */
+  const send = async (extra: { type: 'comments' | 'stage-change'; toStage?: Stage; triage: Triage[] } = { type: 'comments', triage: [] }) => {
     setError(null); setIssues([])
     try {
-      await submit({ type: 'comments', comments: pending, triage: [] })
+      await submit({ ...extra, comments: pending })
       save([])
+      return true
     } catch (e) {
       if (e instanceof ApiError && (e.status === 409 || e.status === 422)) setIssues(e.issues)
       setError(e instanceof Error ? e.message : String(e))
+      return false
     }
   }
   const pins: Pin[] = pending.flatMap(c => {
