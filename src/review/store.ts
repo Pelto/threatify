@@ -1,0 +1,279 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { parseDocument } from 'yaml'
+import { z } from 'zod'
+import { checkIntegrity } from '../model/integrity.js'
+import { loadModel, serializeModel } from '../model/io.js'
+import { hasErrors, type Issue } from '../model/issues.js'
+import type { Model } from '../model/schema.js'
+import { applyDecisions } from '../proposal/apply.js'
+import { DecisionsSchema, ProposalSchema, type Decision, type Decisions, type Proposal } from '../proposal/schema.js'
+
+const StageSchema = z.enum(['model', 'threats', 'mitigations', 'done'])
+export type Stage = z.infer<typeof StageSchema>
+
+const CommentTargetSchema = z.strictObject({
+  type: z.enum(['element', 'flow', 'boundary', 'threat', 'mitigation', 'canvas']),
+  id: z.string().min(1).optional(),
+  x: z.number().optional(),
+  y: z.number().optional(),
+})
+export type CommentTarget = z.infer<typeof CommentTargetSchema>
+
+const CommentSchema = z.strictObject({ id: z.string().min(1), target: CommentTargetSchema, text: z.string() })
+export type Comment = z.infer<typeof CommentSchema>
+
+const TriageSchema = z.strictObject({
+  threat: z.string().min(1),
+  status: z.enum(['open', 'mitigate', 'accepted', 'not-applicable']),
+  rationale: z.string().optional(),
+})
+export type Triage = z.infer<typeof TriageSchema>
+
+const SubmissionSchema = z.strictObject({
+  round: z.number().int().min(1),
+  stage: StageSchema,
+  type: z.enum(['comments', 'stage-change']),
+  toStage: StageSchema.optional(),
+  submittedAt: z.string().min(1),
+  comments: z.array(CommentSchema),
+  triage: z.array(TriageSchema),
+})
+export type Submission = z.infer<typeof SubmissionSchema>
+
+const SubmitInputSchema = z.strictObject({
+  type: z.enum(['comments', 'stage-change']),
+  toStage: StageSchema.optional(),
+  comments: z.array(CommentSchema),
+  triage: z.array(TriageSchema),
+})
+export type SubmitInput = z.infer<typeof SubmitInputSchema>
+
+export type RoundInfo = {
+  round: number
+  dir: string
+  submission: Submission
+  proposal?: Proposal
+  proposalIssues?: Issue[]
+  decisions?: Decisions
+}
+export type Status = 'drafting' | 'agent-working' | 'awaiting-decisions' | 'awaiting-user'
+
+export class ConflictError extends Error {}
+
+const err = (code: string, p: string, message: string): Issue => ({ level: 'error', code, path: p, message })
+const zodIssues = (e: z.ZodError, code: string, file: string): Issue[] =>
+  e.issues.map(i => err(code, [file, ...i.path].join('.'), i.message))
+
+async function writeFileAtomic(file: string, text: string): Promise<void> {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
+  try {
+    await fs.writeFile(tmp, text)
+    await fs.rename(tmp, file)
+  } catch (e) {
+    await fs.rm(tmp, { force: true })
+    throw e
+  }
+}
+
+async function readOptional(file: string): Promise<string | undefined> {
+  try {
+    return await fs.readFile(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw e
+  }
+}
+
+function parseJson(text: string, file: string): { ok: true; value: unknown } | { ok: false; issues: Issue[] } {
+  try {
+    return { ok: true, value: JSON.parse(text) }
+  } catch (e) {
+    return { ok: false, issues: [err('json-syntax', file, (e as Error).message)] }
+  }
+}
+
+const reviewDir = (folder: string) => path.join(folder, 'review')
+const roundName = (n: number) => `round-${String(n).padStart(2, '0')}`
+
+async function roundNumbers(folder: string): Promise<number[]> {
+  let names: string[]
+  try {
+    names = await fs.readdir(reviewDir(folder))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw e
+  }
+  return names
+    .map(n => /^round-(\d+)$/.exec(n))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map(m => Number(m[1]))
+    .sort((a, b) => a - b)
+}
+
+async function readRound(folder: string, round: number): Promise<RoundInfo | undefined> {
+  const dir = path.join(reviewDir(folder), roundName(round))
+  const commentsText = await readOptional(path.join(dir, 'comments.json'))
+  if (commentsText === undefined) return undefined // missing or malformed comments.json: skip the round
+  const json = parseJson(commentsText, 'comments.json')
+  if (!json.ok) return undefined // unparseable submission: skip the round
+  const s = SubmissionSchema.safeParse(json.value)
+  if (!s.success) return undefined
+  const info: RoundInfo = { round, dir, submission: s.data }
+
+  const proposalText = await readOptional(path.join(dir, 'proposal.yaml'))
+  if (proposalText !== undefined) {
+    const doc = parseDocument(proposalText)
+    if (doc.errors.length > 0) {
+      info.proposalIssues = doc.errors.map(e => err('yaml-syntax', 'proposal.yaml', e.message))
+    } else {
+      const p = ProposalSchema.safeParse(doc.toJS())
+      if (p.success) info.proposal = p.data
+      else info.proposalIssues = zodIssues(p.error, 'schema', 'proposal.yaml')
+    }
+  }
+
+  const decisionsText = await readOptional(path.join(dir, 'decisions.json'))
+  if (decisionsText !== undefined) {
+    const j = parseJson(decisionsText, 'decisions.json')
+    const d = j.ok ? DecisionsSchema.safeParse(j.value) : undefined
+    if (d?.success) info.decisions = d.data // malformed decisions are treated as absent
+  }
+  return info
+}
+
+export async function listRounds(folder: string): Promise<RoundInfo[]> {
+  const rounds: RoundInfo[] = []
+  for (const n of await roundNumbers(folder)) {
+    const r = await readRound(folder, n)
+    if (r) rounds.push(r)
+  }
+  return rounds
+}
+
+export function deriveStatus(modelExists: boolean, rounds: RoundInfo[]): { stage: Stage; status: Status; round: number } {
+  let stage: Stage = 'model'
+  for (const r of rounds) {
+    if (r.submission.type === 'stage-change' && r.submission.toStage) stage = r.submission.toStage
+  }
+  const latest = rounds.at(-1)
+  const round = latest?.round ?? 0
+  let status: Status
+  if (!modelExists) status = 'drafting'
+  else if (!latest) status = 'awaiting-user'
+  else if (!latest.proposal && !latest.proposalIssues) status = 'agent-working'
+  else if (!latest.decisions) status = 'awaiting-decisions'
+  else status = 'awaiting-user'
+  return { stage, status, round }
+}
+
+export async function findPending(folder: string): Promise<RoundInfo | undefined> {
+  const latest = (await listRounds(folder)).at(-1)
+  return latest && !latest.proposal && !latest.proposalIssues ? latest : undefined
+}
+
+async function modelState(folder: string) {
+  const loaded = await loadModel(folder)
+  const exists = loaded.ok || !loaded.issues.some(i => i.code === 'model-missing')
+  return { loaded, exists }
+}
+
+function validateTargets(model: Model, input: SubmitInput): Issue[] {
+  const ids: Record<string, Set<string>> = {
+    element: new Set(model.elements.map(e => e.id)),
+    flow: new Set(model.flows.map(f => f.id)),
+    boundary: new Set(model.boundaries.map(b => b.id)),
+    threat: new Set(model.threats.map(t => t.id)),
+    mitigation: new Set(model.mitigations.map(m => m.id)),
+  }
+  const issues: Issue[] = []
+  input.comments.forEach((c, i) => {
+    const { type, id } = c.target
+    if (type === 'canvas') return
+    if (id !== undefined && !ids[type]!.has(id)) {
+      issues.push(err('unknown-target', `comments.${i}.target.id`, `${type} "${id}" does not exist`))
+    }
+  })
+  input.triage.forEach((t, i) => {
+    if (!ids.threat!.has(t.threat)) issues.push(err('unknown-threat', `triage.${i}.threat`, `threat "${t.threat}" does not exist`))
+  })
+  return issues
+}
+
+export async function submit(
+  folder: string,
+  input: { type: Submission['type']; toStage?: Stage; comments: Comment[]; triage: Triage[] },
+  now: Date = new Date(),
+): Promise<{ ok: true; submission: Submission } | { ok: false; issues: Issue[] }> {
+  const { loaded, exists } = await modelState(folder)
+  const rounds = await listRounds(folder)
+  const state = deriveStatus(exists, rounds)
+  if (state.status !== 'awaiting-user') throw new ConflictError(`cannot submit while status is ${state.status}`)
+  if (!loaded.ok) return { ok: false, issues: loaded.issues }
+
+  const parsed = SubmitInputSchema.safeParse(input)
+  if (!parsed.success) return { ok: false, issues: zodIssues(parsed.error, 'schema', 'submission') }
+  const data = parsed.data
+  if (data.type === 'stage-change' && !data.toStage) {
+    return { ok: false, issues: [err('schema', 'submission.toStage', 'a stage-change requires toStage')] }
+  }
+  const targetIssues = validateTargets(loaded.model, data)
+  if (targetIssues.length > 0) return { ok: false, issues: targetIssues }
+
+  const model = structuredClone(loaded.model)
+  for (const t of data.triage) {
+    const threat = model.threats.find(x => x.id === t.threat)!
+    threat.status = t.status
+    if (t.rationale !== undefined) threat.rationale = t.rationale
+  }
+  const integrity = checkIntegrity(model)
+  if (hasErrors(integrity)) return { ok: false, issues: integrity }
+
+  const round = Math.max(0, ...(await roundNumbers(folder))) + 1
+  const submission: Submission = {
+    round,
+    stage: state.stage,
+    type: data.type,
+    ...(data.toStage ? { toStage: data.toStage } : {}),
+    submittedAt: now.toISOString(),
+    comments: data.comments,
+    triage: data.triage,
+  }
+  await fs.mkdir(reviewDir(folder), { recursive: true })
+  const dir = path.join(reviewDir(folder), roundName(round))
+  try {
+    await fs.mkdir(dir) // non-recursive: claims the round, so a concurrent submit conflicts
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new ConflictError(`${roundName(round)} already exists`)
+    throw e
+  }
+  if (data.triage.length > 0) await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(model))
+  await writeFileAtomic(path.join(dir, 'comments.json'), JSON.stringify(submission, null, 2) + '\n')
+  return { ok: true, submission }
+}
+
+export async function decide(
+  folder: string,
+  round: number,
+  decisions: Decision[],
+  now: Date = new Date(),
+): Promise<{ ok: true } | { ok: false; issues: Issue[] }> {
+  const { loaded, exists } = await modelState(folder)
+  const rounds = await listRounds(folder)
+  const state = deriveStatus(exists, rounds)
+  if (state.status !== 'awaiting-decisions' || state.round !== round) {
+    throw new ConflictError(`round ${round} is not awaiting decisions (latest: round ${state.round}, ${state.status})`)
+  }
+  const latest = rounds.at(-1)!
+  if (!latest.proposal) return { ok: false, issues: latest.proposalIssues ?? [] }
+  if (!loaded.ok) return { ok: false, issues: loaded.issues }
+
+  const decidedAt = now.toISOString()
+  const applied = applyDecisions(loaded.model, latest.proposal, decisions, decidedAt)
+  if (!applied.ok) return { ok: false, issues: applied.issues }
+
+  const record: Decisions = { round, decidedAt, decisions }
+  await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(applied.model))
+  await writeFileAtomic(path.join(latest.dir, 'decisions.json'), JSON.stringify(record, null, 2) + '\n')
+  return { ok: true }
+}

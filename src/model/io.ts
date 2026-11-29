@@ -41,9 +41,12 @@ export async function loadModel(folder: string): Promise<LoadResult> {
   return { ok: true, model: parsed.data }
 }
 
-export async function saveModel(folder: string, model: Model): Promise<void> {
+export function serializeModel(model: Model): string {
   // Parsing re-emits keys in schema declaration order.
   const ordered = ModelSchema.parse(model)
-  const text = stringify(ordered, { lineWidth: 0, keepUndefined: false })
-  await fs.writeFile(path.join(folder, MODEL_FILE), text)
+  return stringify(ordered, { lineWidth: 0, keepUndefined: false })
+}
+
+export async function saveModel(folder: string, model: Model): Promise<void> {
+  await fs.writeFile(path.join(folder, MODEL_FILE), serializeModel(model))
 }
