@@ -357,11 +357,14 @@ test('threadStatus of an item thread follows its resolved flag', async () => {
 
 test('reviewStatus counts working items and exposes pendingStage', async () => {
   const base = { drafting: false, modelExists: true }
-  expect(reviewStatus(await readThreads(dir), base)).toEqual({ stage: 'model', status: 'awaiting-user', working: 0 })
+  expect(reviewStatus(await readThreads(dir), base)).toEqual({ stage: 'model', status: 'awaiting-user', working: 0, queued: 0 })
   await postMessage(dir, el, { text: 'q' })
   await postStageEvent(dir, 'threats', at(4))
   expect(reviewStatus(await readThreads(dir), base)).toEqual({
-    stage: 'threats', status: 'agent-working', working: 2, pendingStage: { toStage: 'threats', since: at(4).toISOString() },
+    stage: 'threats', status: 'agent-working', working: 2, queued: 2, pendingStage: { toStage: 'threats', since: at(4).toISOString() },
   })
   expect(reviewStatus(await readThreads(dir), { drafting: true, modelExists: true }).status).toBe('drafting')
+  const picked = pendingItems(await readThreads(dir))
+  await markPickedUp(dir, picked)
+  expect(reviewStatus(await readThreads(dir), base)).toMatchObject({ working: 2, queued: 0 })
 })

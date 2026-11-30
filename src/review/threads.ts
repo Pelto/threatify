@@ -446,12 +446,14 @@ export function triage(
 export function reviewStatus(
   f: ThreadsFile,
   opts: { drafting: boolean; modelExists: boolean },
-): { stage: Stage; status: 'drafting' | 'agent-working' | 'awaiting-user'; working: number; pendingStage?: { toStage: Stage; since: string } } {
+): { stage: Stage; status: 'drafting' | 'agent-working' | 'awaiting-user'; working: number; queued: number; pendingStage?: { toStage: Stage; since: string } } {
   const pending = pendingItems(f)
   const working = pending.threads.length + pending.stages.length
+  const fresh = pendingItems(f, { newOnly: true })
+  const queued = fresh.threads.length + fresh.stages.length
   const stage = currentStage(f)
   const status = opts.drafting || !opts.modelExists ? 'drafting' : working > 0 ? 'agent-working' : 'awaiting-user'
   const last = pending.stages.at(-1)
   const event = last && f.events.find(e => e.id === last.event)
-  return { stage, status, working, ...(event ? { pendingStage: { toStage: event.toStage, since: event.at } } : {}) }
+  return { stage, status, working, queued, ...(event ? { pendingStage: { toStage: event.toStage, since: event.at } } : {}) }
 }

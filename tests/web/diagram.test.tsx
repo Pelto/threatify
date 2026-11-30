@@ -301,7 +301,7 @@ describe('Diagram zoom and pan', () => {
 })
 
 describe('StageBar', () => {
-  const base = { working: 0, listeningAt: null, gate: { threatsDone: true }, unresolved: 0, undecided: 0 }
+  const base = { working: 0, queued: 0, listeningAt: null, gate: { threatsDone: true }, unresolved: 0, undecided: 0 }
   it('shows the status line and error banner', () => {
     render(
       <StageBar {...base} stage="threats" status="awaiting-user" issues={[{ level: 'error', code: 'x', path: 'a.b', message: 'broken ref' }]} />,
@@ -315,7 +315,7 @@ describe('StageBar', () => {
     ['agent-working', 1, 'Agent is working on 1 message…'],
     ['agent-working', 3, 'Agent is working on 3 messages…'],
   ] as const)('status %s with %i queued', (status, working, text) => {
-    render(<StageBar {...base} stage="model" status={status} working={working} listeningAt={new Date().toISOString()} />)
+    render(<StageBar {...base} stage="model" status={status} working={working} queued={working} listeningAt={new Date().toISOString()} />)
     expect(screen.getByText(text)).toBeTruthy()
   })
 })

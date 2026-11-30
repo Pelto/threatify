@@ -20,11 +20,12 @@ const TICK_MS = 5_000
 export type StageBarProps = {
   stage: Stage
   status: 'drafting' | 'agent-working' | 'awaiting-user'
-  /** Queued items the agent has not answered yet. */
+  /** Items the agent has not answered yet. */
   working: number
+  /** Items it has not picked up yet; the agent is only 'not listening' when these wait. */
+  queued: number
   /** mtime of review/.listening; null when the agent has never listened. */
   listeningAt: string | null
-  pendingStage?: { toStage: Stage; since: string }
   issues?: Issue[]
   /** The tab being looked at; defaults to the server's stage. */
   view?: Stage
@@ -58,11 +59,11 @@ function useNotListening(listeningAt: string | null, active: boolean): boolean {
   return listeningAt === null || now - Date.parse(listeningAt) > NOT_LISTENING_MS
 }
 
-export function StageBar({ stage, status, working, listeningAt, issues = [], view = stage, gate, unresolved, undecided, onView, onStage }: StageBarProps) {
+export function StageBar({ stage, status, working, queued, listeningAt, issues = [], view = stage, gate, unresolved, undecided, onView, onStage }: StageBarProps) {
   const errors = issues.filter(i => i.level === 'error')
   const reached = (id: Stage) => id === stage || STAGES.findIndex(s => s.id === id) < STAGES.findIndex(s => s.id === stage) || stage === 'done'
   const drafting = status === 'drafting'
-  const notListening = useNotListening(listeningAt, working > 0 && !drafting)
+  const notListening = useNotListening(listeningAt, queued > 0 && !drafting)
   const action = view === stage ? ACTIONS[stage] : undefined
   const gated = stage === 'threats' && !gate.threatsDone
   const counts = stage === 'threats' ? '' : countText(unresolved, undecided)

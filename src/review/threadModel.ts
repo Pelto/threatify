@@ -1,5 +1,5 @@
-import type { Model } from '../model/schema.js'
-import type { Message, Thread } from './threads.js'
+import { ENTITY_COLLECTION, type Model } from '../model/schema.js'
+import type { Message, Thread, ThreadTarget } from './threads.js'
 
 // Pure (no Node imports) so the web bundle can import it without pulling in fs.
 
@@ -30,4 +30,10 @@ function queueState(t: Thread): 'idle' | 'queued' | 'replying' {
   const stale = t.messages.some(m => m.changes?.some(c => c.stale && !c.stale.answeredBy))
   if (asked.length === 0 && !stale) return 'idle'
   return asked.some(m => m.pickedUpAt) ? 'replying' : 'queued'
+}
+
+/** False for an item thread whose item is no longer in the model; canvas and stage threads are always on the page. */
+export function threadInModel(model: Model, target: ThreadTarget): boolean {
+  if (target.type === 'canvas' || target.type === 'stage') return true
+  return (model[ENTITY_COLLECTION[target.type]] as { id: string }[]).some(e => e.id === target.id)
 }

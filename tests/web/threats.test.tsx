@@ -174,7 +174,7 @@ describe('EvidenceList', () => {
   })
 })
 
-const bar = { working: 0, listeningAt: null as string | null, gate: { threatsDone: true }, unresolved: 0, undecided: 0 }
+const bar = { working: 0, queued: 0, listeningAt: null as string | null, gate: { threatsDone: true }, unresolved: 0, undecided: 0 }
 const msg = (id: string, over: object = {}) => ({ id, author: 'user' as const, at: '2026-11-29T10:00:00.000Z', text: 'x', ...over })
 const stageEvent = (over: object = {}) => ({ id: 'e-1', toStage: 'threats' as const, at: '2026-11-29T10:00:00.000Z', ...over })
 const addThreat = (over: object = {}) => ({
@@ -254,13 +254,18 @@ describe('header listening state', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-29T10:00:30.000Z'))
     const listeningAt = '2026-11-29T10:00:10.000Z' // 20 s old
-    render(<StageBar {...bar} stage="model" status="agent-working" working={1} listeningAt={listeningAt} />)
+    render(<StageBar {...bar} stage="model" status="agent-working" working={1} queued={1} listeningAt={listeningAt} />)
     expect(screen.queryByText('Agent is not listening')).toBeNull()
     act(() => { vi.advanceTimersByTime(15_000) })
     expect(screen.getByText('Agent is not listening')).toBeTruthy()
   })
+  it('does not warn while the agent works on items it already picked up', () => {
+    render(<StageBar {...bar} stage="model" status="agent-working" working={1} queued={0} listeningAt={null} />)
+    expect(screen.getByText('Agent is working on 1 message…')).toBeTruthy()
+    expect(screen.queryByText('Agent is not listening')).toBeNull()
+  })
   it('shows it at once when never listening, and not when nothing is queued', () => {
-    const { rerender } = render(<StageBar {...bar} stage="model" status="agent-working" working={2} listeningAt={null} />)
+    const { rerender } = render(<StageBar {...bar} stage="model" status="agent-working" working={2} queued={2} listeningAt={null} />)
     expect(screen.getByText('Agent is not listening')).toBeTruthy()
     rerender(<StageBar {...bar} stage="model" status="awaiting-user" working={0} listeningAt={null} />)
     expect(screen.queryByText('Agent is not listening')).toBeNull()

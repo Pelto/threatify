@@ -215,7 +215,7 @@ test('HEAD/OPTIONS without cookie 403; Origin null and empty Host 403; case/doub
     expect(r.status).toBe(403)
   }
   const host = `127.0.0.1:${server!.port}`
-  expect(await fetch(`${base()}/api/submit`, json({}, { origin: 'null' })).then(r => r.status)).toBe(403)
+  expect(await fetch(`${base()}/api/threads`, json({}, { origin: 'null' })).then(r => r.status)).toBe(403)
   const empty = await rawSocket(server!.port, `GET /api/state HTTP/1.1\r\nHost:\r\nCookie: ${cookie()}\r\nConnection: close\r\n\r\n`)
   expect(empty.startsWith('HTTP/1.1 403')).toBe(true)
   for (const p of ['/API/state', '//api/state']) {

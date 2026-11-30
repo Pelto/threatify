@@ -95,7 +95,8 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
     busy.current = true
     setPosting(true)
     try {
-      await actions.post(target, body, explain)
+      if (thread) await actions.post(target, body, explain, thread.id)
+      else await actions.post(target, body, explain)
       if (!explain) setText('')
     } catch {
       // the hook reports the error and the reply text stays

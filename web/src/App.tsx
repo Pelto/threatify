@@ -10,6 +10,7 @@ import { MitigationsTab } from './components/MitigationsTab.js'
 import { StageBar } from './components/StageBar.js'
 import { Thread } from './components/Thread.js'
 import { DraftFeed, DraftReady, draftHighlight } from './components/DraftFeed.js'
+import { threadInModel } from '@core/review/threadModel.js'
 import { useThreads } from './useThreads.js'
 import { postStage, postTriage } from './api.js'
 import { threatHighlight, useStageView } from './useStageView.js'
@@ -43,10 +44,12 @@ export function App() {
   const sv = useStageView(state?.current.stage, setSelection)
   const showBadges = sv.view === 'threats' || sv.view === 'mitigations'
   const badges = useMemo(() => (showBadges && model && layout ? threatBadges(model, buildVisibleGraph(model, layout)) : undefined), [showBadges, model, layout])
+  const allThreads = state?.threads.threads
+  const canvasThreads = threads.canvasThreads
   const pins = useMemo(() => {
-    const all = state?.threads.threads ?? []
-    return threadPins(diagram, all.filter(t => t.target.type === 'canvas' || (!t.resolved && t.target.type !== 'threat' && t.target.type !== 'mitigation' && t.target.type !== 'stage')))
-  }, [diagram, state?.threads.threads])
+    const items = (allThreads ?? []).filter(t => !t.resolved && (t.target.type === 'element' || t.target.type === 'flow' || t.target.type === 'boundary'))
+    return threadPins(diagram, [...items, ...canvasThreads])
+  }, [diagram, allThreads, canvasThreads])
 
   if (!state) return <div className="boot">{error ? `Cannot reach the server: ${error}` : 'Loading…'}</div>
   const { issues, current } = state
@@ -57,6 +60,13 @@ export function App() {
   const itemTarget: ThreadTarget | null =
     selection && selection.kind !== 'threat' && selection.kind !== 'mitigation' ? { type: selection.kind, id: selection.id } : null
   const shownCanvas: ThreadData | undefined = canvasThread ? state.threads.threads.find(t => t.id === canvasThread) : undefined
+  const itemGone = itemTarget !== null && live !== null && !threadInModel(live, itemTarget)
+  // the first post in a new canvas thread turns the composer into that thread
+  const composerActions = { ...threads, post: async (...a: Parameters<typeof threads.post>) => {
+    const t = (await threads.post(...a)) as ThreadData | undefined
+    if (t) { setComposer(null); setCanvasThread(t.id) }
+    return t
+  } }
   const onStage = (toStage: Parameters<typeof postStage>[0]) => {
     setStageError(null)
     postStage(toStage).catch(e => setStageError(e instanceof Error ? e.message : String(e)))
@@ -70,8 +80,8 @@ export function App() {
           stage={current.stage}
           status={current.status}
           working={current.working}
+          queued={current.queued}
           listeningAt={state.listeningAt}
-          {...(current.pendingStage ? { pendingStage: current.pendingStage } : {})}
           issues={drafting ? [] : issues /* mid-draft errors are transient; progress --done refuses a broken model */}
           view={sv.view}
           gate={{ threatsDone: live ? threatsGate(live, state.threads) : false }}
@@ -99,8 +109,8 @@ export function App() {
               onSelect={s => { setSelection(s); setComposer(null); setCanvasThread(null) }}
               onCanvasClick={pt => {
                 setSelection(null)
-                const hit = canvasThreadAt(state.threads.threads, pt)
-                setComposer(hit || readOnly ? null : { x: Math.round(pt.x), y: Math.round(pt.y) })
+                const hit = canvasThreadAt(canvasThreads, pt)
+                setComposer(hit || readOnly || drafting ? null : { x: Math.round(pt.x), y: Math.round(pt.y) })
                 setCanvasThread(hit?.id ?? null)
               }}
               onNudge={nudge}
@@ -130,7 +140,7 @@ export function App() {
           {(composer || shownCanvas) && (
             <Section title="Canvas thread">
               {composer
-                ? <Thread key={`new-${composer.x}-${composer.y}`} target={{ type: 'canvas', x: composer.x, y: composer.y }} model={live} actions={threads} collapsible={false} />
+                ? <Thread key={`new-${composer.x}-${composer.y}`} target={{ type: 'canvas', x: composer.x, y: composer.y }} model={live} actions={composerActions} collapsible={false} />
                 : shownCanvas && <Thread key={shownCanvas.id} target={shownCanvas.target} thread={shownCanvas} model={live} readOnly={readOnly} actions={threads} />}
             </Section>
           )}
@@ -144,7 +154,7 @@ export function App() {
             <Section title="Inspector">
               {live && <Inspector model={live} selection={selection} />}
               {itemTarget && live && (
-                <Thread key={`${itemTarget.type}-${'id' in itemTarget ? itemTarget.id : ''}`} target={itemTarget} thread={threads.forTarget(itemTarget)} model={live} readOnly={readOnly || drafting} actions={threads} />
+                <Thread key={`${itemTarget.type}-${'id' in itemTarget ? itemTarget.id : ''}`} target={itemTarget} thread={threads.forTarget(itemTarget)} model={live} readOnly={readOnly || drafting || itemGone} actions={threads} />
               )}
             </Section>
           )}
