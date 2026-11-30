@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import WebSocket from 'ws'
 import { loadModel, saveModel } from '../../src/model/io.js'
 import { readRuntime, runtimePath, writeRuntime } from '../../src/server/runtime.js'
+import { reply } from '../../src/review/threads.js'
 import { startServer } from '../../src/server/server.js'
 
 const REPO = path.resolve(__dirname, '../..')
@@ -88,7 +89,7 @@ test('rejects wrong Host and foreign Origin', async () => {
   const r = await fetch(`${base()}/api/submit`, json({ type: 'comments', comments: [], triage: [] }, { origin: 'http://evil.example' }))
   expect(r.status).toBe(403)
   const ok = await fetch(`${base()}/api/state`, { headers: { cookie: cookie() } })
-  expect((await ok.json()).current.round).toBe(0)
+  expect((await ok.json()).current.working).toBe(0)
 })
 
 test('submit 200 then 409; bad body 422; content-type and size checks', async () => {
@@ -360,3 +361,120 @@ test('idle shutdown is skipped while a websocket client is connected', async () 
   await new Promise(r => setTimeout(r, 600))
   await expect(fetch(`${base()}/api/ping`)).rejects.toThrow()
 }, 10_000)
+
+const el = { type: 'element', id: 'orders-fn' }
+const post = (p: string, body: unknown = {}) => fetch(`${base()}${p}`, json(body))
+const writeDraft = async (done: boolean) => {
+  await fs.mkdir(path.join(folder, 'review'), { recursive: true })
+  await fs.writeFile(path.join(folder, 'review/draft.json'), JSON.stringify({ startedAt: '2026-01-01T00:00:00Z', done, entries: [] }))
+}
+const getState = async () => (await fetch(`${base()}/api/state`, { headers: { cookie: cookie() } })).json()
+
+test('state carries threads, review status and listeningAt', async () => {
+  await start()
+  let s = await getState()
+  expect(s.threads).toEqual({ threads: [], events: [] })
+  expect(s.listeningAt).toBeNull()
+  expect(s.current).toMatchObject({ stage: 'model', status: 'awaiting-user', working: 0 })
+  await post('/api/threads', { target: el, text: 'why?' })
+  await fs.writeFile(path.join(folder, 'review/.listening'), '')
+  s = await getState()
+  expect(s.current).toMatchObject({ status: 'agent-working', working: 1 })
+  expect(Date.now() - Date.parse(s.listeningAt)).toBeLessThan(10_000)
+})
+
+test('threads: post, append, resolve, reopen; 422 bad body, 404 unknown, 409 on threat resolve', async () => {
+  await start()
+  const a = await post('/api/threads', { target: el, text: 'one' })
+  expect(a.status).toBe(200)
+  const { thread, message } = await a.json()
+  expect(thread.id).toBe('th-1')
+  expect(message.text).toBe('one')
+  const b = await post('/api/threads/th-1/messages', { text: 'two' })
+  expect(b.status).toBe(200)
+  expect((await b.json()).thread.messages).toHaveLength(2)
+  expect((await (await post('/api/threads/th-1/resolve')).json()).thread.resolved).toBe(true)
+  expect((await (await post('/api/threads/th-1/reopen')).json()).thread.resolved).toBe(false)
+  expect((await post('/api/threads', { target: { type: 'nope' }, text: 'x' })).status).toBe(422)
+  expect((await post('/api/threads', { target: el })).status).toBe(422)
+  expect((await post('/api/threads/th-1/messages', {})).status).toBe(422)
+  expect((await post('/api/threads', { target: el, text: '  ' })).status).toBe(409)
+  expect((await post('/api/threads/th-9/messages', { text: 'x' })).status).toBe(404)
+  expect((await post('/api/threads/th-9/resolve')).status).toBe(404)
+  await post('/api/threads', { target: { type: 'threat', id: 'T1' }, text: 'q' })
+  expect((await post('/api/threads/th-2/resolve')).status).toBe(409)
+  expect((await post('/api/threads/th-2/reopen')).status).toBe(409)
+})
+
+test('threads: explain is the fixed question', async () => {
+  await start()
+  const r = await post('/api/threads', { target: { type: 'threat', id: 'T1' }, text: 'How would this attack materialize?', explain: true })
+  expect(r.status).toBe(200)
+  expect((await r.json()).message.explain).toBe(true)
+})
+
+test('change decide: accept applies, 404 unknown, 409 twice, 422 on stale', async () => {
+  await start()
+  await post('/api/threads', { target: el, text: 'q' })
+  const move = (id: string) => ({ kind: 'change' as const, reason: 'r', ops: [{ op: 'update' as const, entity: 'element' as const, id, set: { boundary: 'vpc' } }] })
+  await reply(folder, 'th-1', { text: 'a', changes: [move('orders-fn')] })
+  expect((await post('/api/changes/ch-9/decide', { decision: 'accept' })).status).toBe(404)
+  expect((await post('/api/changes/ch-1/decide', { decision: 'maybe' })).status).toBe(422)
+  expect((await post('/api/changes/ch-1/decide', { decision: 'accept' })).status).toBe(200)
+  const m = await loadModel(folder)
+  expect(m.ok && m.model.elements.find(e => e.id === 'orders-fn')!.boundary).toBe('vpc')
+  expect((await post('/api/changes/ch-1/decide', { decision: 'reject' })).status).toBe(409)
+  await reply(folder, 'th-1', { text: 'b', changes: [move('orders-fn')] })
+  await fs.writeFile(path.join(folder, 'model.yaml'), (await fs.readFile(path.join(folder, 'model.yaml'), 'utf8')).replace(/^( *)- id: orders-fn\n/m, '$1- id: orders-fn-renamed\n'))
+  const stale = await post('/api/changes/ch-2/decide', { decision: 'accept' })
+  expect(stale.status).toBe(422)
+  expect(await stale.json()).toMatchObject({ stale: true })
+})
+
+test('triage: sets status; 422 without rationale, 404 unknown threat', async () => {
+  await start()
+  expect((await post('/api/triage', { threat: 'T1', status: 'accepted' })).status).toBe(422)
+  expect((await post('/api/triage', { threat: 'T1', status: 'bogus' })).status).toBe(422)
+  expect((await post('/api/triage', { threat: 'T99', status: 'mitigate' })).status).toBe(404)
+  expect((await post('/api/triage', { threat: 'T1', status: 'accepted', rationale: 'ok' })).status).toBe(200)
+  const s = await getState()
+  expect(s.model.threats.find((t: { id: string }) => t.id === 'T1')).toMatchObject({ status: 'accepted', rationale: 'ok' })
+})
+
+test('stage: posts an event; 422 bad stage; 409 once done', async () => {
+  await start()
+  expect((await post('/api/stage', { toStage: 'nope' })).status).toBe(422)
+  const r = await post('/api/stage', { toStage: 'threats' })
+  expect(r.status).toBe(200)
+  expect((await r.json()).event).toMatchObject({ id: 'e-1', toStage: 'threats' })
+  expect((await getState()).current).toMatchObject({ stage: 'threats', pendingStage: { toStage: 'threats' } })
+  await post('/api/stage', { toStage: 'done' })
+  expect((await post('/api/stage', { toStage: 'threats' })).status).toBe(409)
+  expect((await post('/api/threads', { target: el, text: 'x' })).status).toBe(409)
+})
+
+test('every user route is 409 while drafting', async () => {
+  await writeDraft(false)
+  await start()
+  expect((await getState()).current.status).toBe('drafting')
+  expect((await post('/api/threads', { target: el, text: 'x' })).status).toBe(409)
+  expect((await post('/api/threads/th-1/messages', { text: 'x' })).status).toBe(409)
+  expect((await post('/api/threads/th-1/resolve')).status).toBe(409)
+  expect((await post('/api/changes/ch-1/decide', { decision: 'accept' })).status).toBe(409)
+  expect((await post('/api/triage', { threat: 'T1', status: 'mitigate' })).status).toBe(409)
+  expect((await post('/api/stage', { toStage: 'threats' })).status).toBe(409)
+})
+
+test('touching review/.listening sends no websocket changed event', async () => {
+  await fs.mkdir(path.join(folder, 'review'), { recursive: true })
+  await start()
+  const ws = await openWs({ cookie: cookie() })
+  let got = false
+  ws.on('message', () => { got = true })
+  await fs.writeFile(path.join(folder, 'review/.listening'), '')
+  const t = new Date()
+  await fs.utimes(path.join(folder, 'review/.listening'), t, t)
+  await new Promise(r => setTimeout(r, 300))
+  expect(got).toBe(false)
+  ws.close()
+})

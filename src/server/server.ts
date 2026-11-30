@@ -166,7 +166,7 @@ export async function startServer(opts: ServerOpts): Promise<RunningServer> {
   let debounce: NodeJS.Timeout | undefined
   const watcher = fs.watch(folder, { recursive: true }, (_evt, name) => {
     const f = (name ?? '').toString().split(path.sep).join('/')
-    if (f === 'review/.lock' || f.endsWith('.tmp')) return
+    if (f === 'review/.lock' || f === 'review/.listening' || f.endsWith('.tmp')) return
     clearTimeout(debounce)
     debounce = setTimeout(() => {
       for (const c of wss.clients) if (c.readyState === c.OPEN) c.send(JSON.stringify({ type: 'changed' }))

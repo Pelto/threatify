@@ -2,7 +2,20 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { validateFolder } from '../model/validate.js'
 import { loadModel } from '../model/io.js'
 import { loadLayout, saveLayout, type LayoutState } from '../render/layoutState.js'
-import { ConflictError, decide, deriveStatus, isDrafting, listRounds, readDraft, submit } from '../review/store.js'
+import fsp from 'node:fs/promises'
+import path from 'node:path'
+import { ConflictError, decide, isDrafting, listRounds, readDraft, reviewDir, submit } from '../review/store.js'
+import {
+  NotFoundError,
+  decideChange,
+  postMessage,
+  postStageEvent,
+  postToThread,
+  readThreads,
+  reviewStatus,
+  setResolved,
+  triage,
+} from '../review/threads.js'
 import { z } from 'zod'
 
 const MAX_BODY = 1024 * 1024
@@ -43,6 +56,18 @@ const LayoutBody = z.object({
   expanded: z.array(z.string()),
   nudges: z.record(z.string(), z.object({ dx: z.number(), dy: z.number() })),
 })
+const nonEmpty = z.string().min(1)
+const PostBody = z.object({ text: z.string(), explain: z.boolean().optional() })
+const NewThreadBody = PostBody.extend({
+  target: z.union([
+    z.object({ type: z.enum(['element', 'flow', 'boundary', 'threat', 'mitigation']), id: nonEmpty }),
+    z.object({ type: z.literal('canvas'), x: z.number(), y: z.number() }),
+    z.object({ type: z.literal('stage'), stage: z.enum(['model', 'threats', 'mitigations', 'done']) }),
+  ]),
+})
+const ChangeDecisionBody = z.object({ decision: z.enum(['accept', 'reject', 'override']), reason: z.string().optional() })
+const TriageBody = z.object({ threat: nonEmpty, status: z.enum(['mitigate', 'accepted', 'not-applicable']), rationale: z.string().optional() })
+const StageBody = z.object({ toStage: z.enum(['model', 'threats', 'mitigations', 'done']) })
 const DecideBody = z.object({ round: z.number().int(), decisions: z.array(z.any()) })
 
 async function state(folder: string) {
@@ -50,10 +75,16 @@ async function state(folder: string) {
   const issues = await validateFolder(folder)
   const rounds = await listRounds(folder)
   const draft = (await readDraft(folder)) ?? null
+  const threads = await readThreads(folder)
+  const listeningAt = await fsp.stat(path.join(reviewDir(folder), '.listening')).then(st => st.mtime.toISOString(), () => null)
   const exists = loaded.ok || !loaded.issues.some(i => i.code === 'model-missing')
   const layout: LayoutState = loaded.ok ? await loadLayout(folder, loaded.model) : { expanded: [], nudges: {} }
-  return { model: loaded.ok ? loaded.model : null, issues, layout, rounds, draft, current: deriveStatus(exists, rounds, isDrafting(draft ?? undefined, rounds)) }
+  const current = reviewStatus(threads, { drafting: isDrafting(draft ?? undefined, []), modelExists: exists })
+  return { model: loaded.ok ? loaded.model : null, issues, layout, rounds, draft, threads, current, listeningAt }
 }
+
+const badBody = (res: ServerResponse, error: z.ZodError) =>
+  send(res, 422, { issues: error.issues.map(i => ({ level: 'error', code: 'schema', path: i.path.join('.'), message: i.message })) })
 
 export async function handleApi(folder: string, req: IncomingMessage, res: ServerResponse, pathname: string): Promise<void> {
   res.setHeader('Cache-Control', 'no-store')
@@ -70,6 +101,39 @@ export async function handleApi(folder: string, req: IncomingMessage, res: Serve
       const r = await decide(folder, body.data.round, body.data.decisions)
       return r.ok ? send(res, 200, {}) : send(res, 422, { issues: r.issues })
     }
+    if (pathname === '/api/threads' && method === 'POST') {
+      const body = NewThreadBody.safeParse(await readJson(req))
+      if (!body.success) return badBody(res, body.error)
+      return send(res, 200, await postMessage(folder, body.data.target, { text: body.data.text, explain: body.data.explain }))
+    }
+    const thread = /^\/api\/threads\/([^/]+)\/(messages|resolve|reopen)$/.exec(pathname)
+    if (thread && method === 'POST') {
+      const id = decodeURIComponent(thread[1]!)
+      if (thread[2] === 'messages') {
+        const body = PostBody.safeParse(await readJson(req))
+        if (!body.success) return badBody(res, body.error)
+        return send(res, 200, await postToThread(folder, id, body.data))
+      }
+      return send(res, 200, { thread: await setResolved(folder, id, thread[2] === 'resolve') })
+    }
+    const change = /^\/api\/changes\/([^/]+)\/decide$/.exec(pathname)
+    if (change && method === 'POST') {
+      const body = ChangeDecisionBody.safeParse(await readJson(req))
+      if (!body.success) return badBody(res, body.error)
+      const r = await decideChange(folder, decodeURIComponent(change[1]!), body.data)
+      return r.ok ? send(res, 200, {}) : send(res, 422, { issues: r.issues, stale: true })
+    }
+    if (pathname === '/api/triage' && method === 'POST') {
+      const body = TriageBody.safeParse(await readJson(req))
+      if (!body.success) return badBody(res, body.error)
+      const r = await triage(folder, body.data)
+      return r.ok ? send(res, 200, {}) : send(res, 422, { issues: r.issues })
+    }
+    if (pathname === '/api/stage' && method === 'POST') {
+      const body = StageBody.safeParse(await readJson(req))
+      if (!body.success) return badBody(res, body.error)
+      return send(res, 200, { event: await postStageEvent(folder, body.data.toStage) })
+    }
     if (pathname === '/api/layout' && method === 'PUT') {
       const body = LayoutBody.safeParse(await readJson(req))
       if (!body.success) return send(res, 422, { issues: body.error.issues.map(i => ({ level: 'error', code: 'schema', path: i.path.join('.'), message: i.message })) })
@@ -79,6 +143,7 @@ export async function handleApi(folder: string, req: IncomingMessage, res: Serve
     send(res, 404, { error: 'not found' })
   } catch (e) {
     if (e instanceof HttpError) return send(res, e.status, { error: e.message })
+    if (e instanceof NotFoundError) return send(res, 404, { error: e.message })
     if (e instanceof ConflictError) return send(res, 409, { error: e.message })
     send(res, 500, { error: 'internal error' })
   }

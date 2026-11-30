@@ -1,7 +1,6 @@
 import { findModelsRoot, loadConfig, type Config } from '../config/config.js'
 import { applyItem } from '../proposal/apply.js'
 import type { ChangeItem } from '../proposal/schema.js'
-import { listRounds } from '../review/store.js'
 import { checkEvidence, checkEvidenceLists } from './evidence.js'
 import { checkIntegrity } from './integrity.js'
 import { loadModel } from './io.js'
@@ -44,32 +43,11 @@ export async function checkChanges(folder: string, model: Model, items: ChangeIt
   return checkEntries(folder, { root, config }, model, items.map((item, n) => ({ path: `changes.${n}`, item })), baseline)
 }
 
-export async function validateFolder(folder: string, opts: { includeProposal?: boolean } = {}): Promise<Issue[]> {
+export async function validateFolder(folder: string): Promise<Issue[]> {
   const loaded = await loadModel(folder)
   if (!loaded.ok) return loaded.issues
   const { model } = loaded
   const root = await findModelsRoot(folder)
   const config = await loadConfig(root)
-  const baseline = await checkEvidence(model, folder, root, config)
-  const issues = [...checkIntegrity(model), ...baseline]
-
-  if (opts.includeProposal === false) return issues
-  const latest = (await listRounds(folder)).at(-1)
-  if (latest && (latest.proposal || latest.proposalIssues) && !latest.decisions) {
-    const prefix = (i: Issue): Issue => ({ ...i, path: `proposal.${i.path}` })
-    issues.push(...(latest.proposalIssues ?? []).map(prefix))
-    if (latest.proposal && latest.proposal.round !== latest.round) {
-      issues.push({
-        level: 'error',
-        code: 'proposal-round-mismatch',
-        path: 'proposal.round',
-        message: `proposal.yaml says round ${latest.proposal.round} but sits in round-${String(latest.round).padStart(2, '0')}`,
-      })
-    }
-    if (latest.proposal) {
-      const entries = latest.proposal.items.map(item => ({ path: `items.${item.id}`, item }))
-      issues.push(...(await checkEntries(folder, { root, config }, model, entries, baseline)).map(prefix))
-    }
-  }
-  return issues
+  return [...checkIntegrity(model), ...(await checkEvidence(model, folder, root, config))]
 }

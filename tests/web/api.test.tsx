@@ -14,7 +14,7 @@ class FakeWS {
 }
 
 const mkState = (round: number) =>
-  ({ model: null, issues: [], layout: { expanded: [], nudges: {} }, rounds: [], current: { stage: 'model', status: 'drafting', round } }) as AppState
+  ({ model: null, issues: [], layout: { expanded: [], nudges: {} }, rounds: [], threads: { threads: [], events: [] }, listeningAt: null, current: { stage: 'model', status: 'drafting', working: round } }) as AppState
 const res = (status: number, body: string) => new Response(body, { status })
 
 beforeEach(() => {
@@ -59,7 +59,7 @@ describe('useWorkspace', () => {
     expect(pending).toHaveLength(2)
     await act(async () => pending[1]!(res(200, JSON.stringify(mkState(2)))))
     await act(async () => pending[0]!(res(200, JSON.stringify(mkState(1)))))
-    await waitFor(() => expect(result.current.state?.current.round).toBe(2))
+    await waitFor(() => expect(result.current.state?.current.working).toBe(2))
   })
 })
 

@@ -76,6 +76,12 @@ test('posting reopens a resolved thread', async () => {
   await expect(postToThread(dir, 'th-9', { text: 'c' })).rejects.toBeInstanceOf(NotFoundError)
 })
 
+test('a threat thread cannot be resolved or reopened directly', async () => {
+  await postMessage(dir, { type: 'threat', id: 'T1' }, { text: 'a' })
+  await expect(setResolved(dir, 'th-1', true)).rejects.toBeInstanceOf(ConflictError)
+  await expect(setResolved(dir, 'th-1', false)).rejects.toBeInstanceOf(ConflictError)
+})
+
 test('explain requires the fixed text and an item target', async () => {
   await expect(postMessage(dir, { type: 'threat', id: 'T1' }, { text: 'other', explain: true })).rejects.toBeInstanceOf(ConflictError)
   await expect(

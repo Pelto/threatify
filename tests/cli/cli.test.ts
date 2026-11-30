@@ -85,12 +85,12 @@ test('render writes README.md and diagram.svg; refuses on errors', async () => {
   expect((await run(dir, 'render', f)).code).toBe(1)
 }, 30000)
 
-test('render ignores a malformed pending proposal; validate reports it', async () => {
+test('render and validate ignore a malformed stray proposal', async () => {
   const f = await modelFolder()
   await submit(f, { type: 'comments', comments: [], triage: [] })
   await fs.writeFile(path.join(f, 'review/round-01/proposal.yaml'), 'round: [not valid\n  - : :')
   expect((await run(dir, 'render', f)).code).toBe(0)
-  expect((await run(dir, 'validate', f)).code).toBe(1)
+  expect((await run(dir, 'validate', f)).code).toBe(0)
 }, 30000)
 
 test('await-review times out, prints pending threads and marks them picked up', async () => {

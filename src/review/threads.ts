@@ -220,6 +220,7 @@ export function setResolved(folder: string, threadId: string, resolved: boolean)
   return mutate(folder, f => {
     const thread = f.threads.find(t => t.id === threadId)
     if (!thread) throw new NotFoundError(`thread ${threadId} does not exist`)
+    if (thread.target.type === 'threat') throw new ConflictError('a threat thread is resolved by triaging the threat')
     thread.resolved = resolved
     return thread
   })

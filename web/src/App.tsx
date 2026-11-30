@@ -24,14 +24,15 @@ export function App() {
 
   const [diagram, setDiagram] = useState<PositionedDiagram | null>(null)
   const status = state?.current.status ?? 'drafting'
+  const round = state?.rounds.at(-1)?.round ?? 0
   const live = state?.model ?? null
   const draft = state?.draft ?? null
   const drafting = status === 'drafting'
-  const comments = useComments(live, state?.current.round, diagram)
+  const comments = useComments(live, round, diagram)
   const proposal = useProposal(live, state?.rounds ?? [], status)
   const previewing = proposal.preview?.ok ? proposal.preview : null
   const model = previewing?.model ?? live
-  const sv = useStageView(state?.current.stage, comments, setSelection, live, state?.current.round)
+  const sv = useStageView(state?.current.stage, comments, setSelection, live, round)
   const showBadges = sv.view === 'threats' || sv.view === 'mitigations'
   const commentOn = (target: CommentTarget) => comments.setDraft({ target, label: target.id ?? 'the canvas' })
   const badges = useMemo(() => (showBadges && model && layout ? threatBadges(model, buildVisibleGraph(model, layout)) : undefined), [showBadges, model, layout])
