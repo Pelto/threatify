@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
+import { parse } from 'yaml'
 import { cli, example, startServe } from './serve.js'
 
 const run = promisify(execFile)
@@ -82,7 +83,7 @@ test('review loop on threads: reply with markdown, mermaid and changes; stage ch
     ['--changes', path.join(folder, 'changes-1.yaml')],
   )
   await expect(side.locator('strong', { hasText: 'VPC' }).first()).toBeVisible()
-  await expect(side.locator('.thread svg').first()).toBeVisible()
+  await expect(side.locator('.thread .mermaid-block svg').first()).toBeVisible()
   await expect(side.getByRole('button', { name: 'Accept' })).toBeVisible()
   expect(problems.filter(p => p.includes('Content Security Policy')), problems.join('\n')).toEqual([])
 
@@ -120,7 +121,7 @@ test('review loop on threads: reply with markdown, mermaid and changes; stage ch
   )
   await reply(second.stages[0].event, 'Found one threat.', ['--changes', path.join(folder, 'changes-2.yaml'), '--final'])
   await expect(page.getByText('Found one threat.')).toBeVisible()
-  await page.getByRole('button', { name: 'Accept', exact: true }).click()
+  await side.locator('section', { hasText: 'Discussion · threats' }).getByRole('button', { name: 'Accept', exact: true }).click()
   const card = page.locator('[data-threat="T9"]')
   await expect(card).toBeVisible()
   await expect(card.locator('.thread')).toBeVisible()
@@ -130,17 +131,16 @@ test('review loop on threads: reply with markdown, mermaid and changes; stage ch
   const third = await awaitReview()
   const item = third.threads.find((t: any) => t.target.id === 'T9').pending[0]
   expect(item.explain).toBe(true)
-  expect(item.text).toMatch(/\S/)
+  expect(item.text).toBe('How would this attack materialize?')
   await reply(third.threads.find((t: any) => t.target.id === 'T9').thread, 'It means exactly that.')
 
   // 6. triage: mitigate every open threat; the stage button unlocks
   const next = page.getByRole('button', { name: /^Threats triaged → Mitigations/ })
   await card.getByRole('button', { name: 'Mitigate' }).click()
-  await expect.poll(model).toMatch(/id: T9[\s\S]*?status: mitigate/)
-  for (const id of ['T1']) {
-    await page.locator(`[data-threat="${id}"]`).getByRole('button', { name: 'Mitigate' }).click()
-  }
+  await expect.poll(async () => parse(await model()).threats.find((t: any) => t.id === 'T9').status).toBe('mitigate')
+  await page.locator('[data-threat="T1"]').getByRole('button', { name: 'Mitigate' }).click()
   await expect(next).toBeEnabled()
 
   expect(problems.filter(p => p.includes('Content Security Policy')), problems.join('\n')).toEqual([])
+  expect(problems.filter(p => p.startsWith('pageerror')), problems.join('\n')).toEqual([])
 })
