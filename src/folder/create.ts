@@ -21,6 +21,8 @@ export async function createModelFolder(modelsDir: string, slug: string, date: s
       await fs.mkdir(path.join(folder, sub))
       await fs.writeFile(path.join(folder, sub, '.gitkeep'), '')
     }
+    // runtime files the agent loop and the review lock create inside review/
+    await fs.writeFile(path.join(folder, 'review', '.gitignore'), '.listening\n.lock\n.*.tmp\n')
     return folder
   }
 }
