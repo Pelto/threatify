@@ -43,7 +43,8 @@ export function register(program: Command): void {
           for (const i of r.issues) console.error(`${i.level} ${i.code} ${i.path}: ${i.message}`)
           return fail(`reply not posted: ${r.issues.filter(i => i.level === 'error').length} error(s)`)
         }
-        process.stdout.write(`${JSON.stringify(r)}\n`)
+        for (const i of r.warnings ?? []) console.error(`${i.level} ${i.code} ${i.path}: ${i.message}`)
+        process.stdout.write(`${JSON.stringify({ thread: r.thread, message: r.message })}\n`)
       } catch (e) {
         if (e instanceof ConflictError || e instanceof NotFoundError) return fail(e.message)
         throw e

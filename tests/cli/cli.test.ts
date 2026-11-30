@@ -167,6 +167,23 @@ test('reply with --changes validates ops', async () => {
   expect((await readThreads(f)).threads[0]!.messages[1]!.changes).toHaveLength(1)
 }, 60000)
 
+test('reply refuses a secret in a change and prints other warnings to stderr', async () => {
+  const f = await modelFolder()
+  await postMessage(f, { type: 'element', id: 'api' }, { text: 'why?' })
+  const md = path.join(dir, 'r.md')
+  await fs.writeFile(md, 'Answer.')
+  const secret = path.join(dir, 'secret.yaml')
+  await fs.writeFile(secret, `- kind: change
+  reason: "password: hunter2hunter2"
+  ops: []
+`)
+  const before = await fs.readFile(path.join(f, 'review/threads.json'), 'utf8')
+  const r = await run(dir, 'reply', f, 'th-1', '--file', md, '--changes', secret)
+  expect(r.code).toBe(1)
+  expect(r.stderr).toContain('possible-secret')
+  expect(await fs.readFile(path.join(f, 'review/threads.json'), 'utf8')).toBe(before)
+}, 60000)
+
 test('reply to a stage event needs --final to answer it', async () => {
   const f = await modelFolder()
   await postStageEvent(f, 'threats')

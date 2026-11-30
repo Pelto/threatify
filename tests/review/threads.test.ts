@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, expect, test } from 'vitest'
 import { loadModel, saveModel } from '../../src/model/io.js'
+import type { ChangeItem } from '../../src/proposal/schema.js'
 import { ConflictError } from '../../src/review/store.js'
 import {
   EXPLAIN_TEXT,
@@ -200,6 +201,45 @@ test('reply refuses a secret, 20001 chars, and a change whose op targets a missi
   }
   expect(await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')).toBe(before)
   await expect(reply(dir, 'th-9', { text: 'x' })).rejects.toBeInstanceOf(NotFoundError)
+})
+
+test('reply refuses possible-secret in evidence output, change reason and pushback message', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const before = await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')
+  const leak = 'password: hunter2hunter2'
+  const ev = { kind: 'verified' as const, method: 'cli', description: 'd', at: '2026-01-01T00:00:00Z', output: leak }
+  const pushback = { kind: 'pushback' as const, reason: 'r', ops: [], message: 'm', evidence: [ev] }
+  const cases: [ChangeItem, string][] = [
+    [{ ...pushback, message: leak, evidence: [{ kind: 'asserted' as const, reason: 'seen' }] }, 'changes.0.message'],
+    [{ ...move, reason: leak }, 'changes.0.reason'],
+    [pushback, 'changes.0.evidence.0'],
+  ]
+  for (const [change, p] of cases) {
+    const r = await reply(dir, 'th-1', { text: 'ok', changes: [change] })
+    expect('ok' in r && r.issues.map(i => [i.code, i.path])).toEqual([['possible-secret', p]])
+  }
+  expect(await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')).toBe(before)
+})
+
+test('reply returns non-secret warnings on success', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const pb = { kind: 'pushback' as const, reason: 'r', ops: [], message: 'm', evidence: [{ kind: 'file' as const, ref: 'acme/orders-api/src/x.ts:1' }] }
+  const r = await reply(dir, 'th-1', { text: 'ok', changes: [pb] })
+  expect('ok' in r).toBe(false)
+  expect(r).toMatchObject({ thread: 'th-1', warnings: [{ level: 'warning', code: 'unverifiable' }] })
+})
+
+test('a malformed threads.json is never overwritten', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const file = path.join(dir, 'review/threads.json')
+  await fs.writeFile(file, '{ not json')
+  await expect(postMessage(dir, el, { text: 'more' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(reply(dir, 'th-1', { text: 'x' })).rejects.toThrow(/threads\.json/)
+  expect(await fs.readFile(file, 'utf8')).toBe('{ not json')
+  await fs.writeFile(file, '{"threads":[{"bad":1}],"events":[]}')
+  await expect(postMessage(dir, el, { text: 'more' })).rejects.toBeInstanceOf(ConflictError)
+  expect(await fs.readFile(file, 'utf8')).toBe('{"threads":[{"bad":1}],"events":[]}')
+  expect((await readThreads(dir)).threads).toEqual([])
 })
 
 test('reply attaches changes with ids', async () => {

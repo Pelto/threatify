@@ -115,6 +115,16 @@ export async function readThreads(folder: string): Promise<ThreadsFile> {
   return f.success ? f.data : empty()
 }
 
+/** Like `readThreads`, but a file that exists and fails to parse or validate throws, so a write never overwrites it. */
+async function readThreadsStrict(folder: string): Promise<ThreadsFile> {
+  const text = await readOptional(threadsFile(folder))
+  if (text === undefined) return empty()
+  const json = parseJson(text, 'threads.json')
+  const f = json.ok ? ThreadsFileSchema.safeParse(json.value) : undefined
+  if (!f?.success) throw new ConflictError('review/threads.json could not be parsed or validated; fix or remove it before continuing')
+  return f.data
+}
+
 /** The last non-superseded stage event's target stage, else 'model'. */
 export function currentStage(f: ThreadsFile): Stage {
   return f.events.filter(e => !e.superseded).at(-1)?.toStage ?? 'model'
@@ -142,7 +152,7 @@ type MutateOpts<T> = {
 async function mutate<T>(folder: string, fn: (f: ThreadsFile) => T | Promise<T>, opts: MutateOpts<T> = {}): Promise<T> {
   return withReviewLock(folder, async () => {
     if (isDrafting(await readDraft(folder))) throw new ConflictError('the first draft is not finished; review has not started')
-    const f = await readThreads(folder)
+    const f = await readThreadsStrict(folder)
     if (!opts.agent && currentStage(f) === 'done') throw new ConflictError('the review is done')
     const result = await fn(f)
     if (opts.write?.(result) !== false) await writeFileAtomic(threadsFile(folder), JSON.stringify(f, null, 2) + '\n')
@@ -323,7 +333,7 @@ export function reply(
   to: string,
   input: { text: string; changes?: ChangeItem[]; final?: boolean },
   now: Date = new Date(),
-): Promise<{ thread: string; message: string } | { ok: false; issues: Issue[] }> {
+): Promise<{ thread: string; message: string; warnings?: Issue[] } | { ok: false; issues: Issue[] }> {
   return mutate(
     folder,
     async f => {
@@ -339,15 +349,22 @@ export function reply(
       const changes: ChangeItem[] = []
       for (const [n, c] of (input.changes ?? []).entries()) {
         const p = ChangeItemSchema.safeParse(c)
-        if (p.success) changes.push(p.data)
-        else issues.push(...p.error.issues.map(i => issue('schema', ['changes', n, ...i.path].join('.'), i.message)))
+        if (p.success) {
+          changes.push(p.data)
+          const secret = (field: string, v: string | undefined) => {
+            if (v && looksLikeSecret(v)) issues.push(issue('possible-secret', `changes.${n}.${field}`, `${field} looks like it contains a secret; replace it with «redacted»`))
+          }
+          secret('reason', p.data.reason)
+          secret('message', p.data.message)
+        } else issues.push(...p.error.issues.map(i => issue('schema', ['changes', n, ...i.path].join('.'), i.message)))
       }
       if (issues.length === 0 && changes.length) {
         const loaded = await loadModel(folder)
         if (!loaded.ok) throw new ConflictError('model.yaml cannot be loaded')
         issues.push(...(await checkChanges(folder, loaded.model, changes)))
       }
-      if (issues.some(i => i.level === 'error')) return { ok: false as const, issues }
+      // a possible-secret warning is an error here: nothing the agent writes may carry a secret into the review or model
+      if (issues.some(i => i.level === 'error' || i.code === 'possible-secret')) return { ok: false as const, issues }
 
       const target = thread ? thread : findOrCreateThread(f, { type: 'stage', stage: event!.toStage })
       const changeIds = new Set(f.threads.flatMap(t => t.messages.flatMap(m => (m.changes ?? []).map(c => c.id))))
@@ -370,7 +387,7 @@ export function reply(
         }
       } else if (input.final) event!.answeredBy = message.id
       target.messages.push(message)
-      return { thread: target.id, message: message.id }
+      return { thread: target.id, message: message.id, ...(issues.length ? { warnings: issues } : {}) }
     },
     { agent: true, write: r => !('ok' in r) },
   )
