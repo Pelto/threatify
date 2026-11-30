@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import { CommentPanel } from '../../web/src/components/CommentPanel.js'
 import { useStageView } from '../../web/src/useStageView.js'
 import { draftKey } from '../../web/src/useComments.js'
 import { loadModel } from '../../src/model/io.js'
@@ -11,6 +10,15 @@ import { StageBar } from '../../web/src/components/StageBar.js'
 import { EvidenceList } from '../../web/src/components/EvidenceList.js'
 import { AgentWorking } from '../../web/src/components/AgentWorking.js'
 import { agentWork } from '../../web/src/agentWork.js'
+import type { useThreads } from '../../web/src/useThreads.js'
+
+vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn() } }))
+
+const threads = (over: Partial<ReturnType<typeof useThreads>> = {}) =>
+  ({
+    forTarget: vi.fn(), canvasThreads: [], orphans: [], post: vi.fn(async () => {}), resolve: vi.fn(async () => {}),
+    decide: vi.fn(async () => {}), error: null, preview: null, setPreview: vi.fn(), ...over,
+  }) as ReturnType<typeof useThreads>
 
 afterEach(cleanup)
 
@@ -23,14 +31,14 @@ async function example() {
 describe('ThreatsTab', () => {
   it('groups threats by status', async () => {
     const model = await example()
-    render(<ThreatsTab model={model} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} />)
+    render(<ThreatsTab model={model} threads={threads()} onTriage={async () => {}} />)
     for (const h of ['Open', 'Mitigate', 'Mitigated']) expect(screen.getByRole('heading', { name: h })).toBeTruthy()
   })
 
   it('requires a rationale to accept a risk', async () => {
     const model = await example()
-    const onTriage = vi.fn()
-    render(<ThreatsTab model={model} pendingTriage={[]} onTriage={onTriage} onComment={() => {}} />)
+    const onTriage = vi.fn(async () => {})
+    render(<ThreatsTab model={model} threads={threads()} onTriage={onTriage} />)
     const card = document.querySelector('[data-threat="T1"]') as HTMLElement
     fireEvent.click(card.querySelector('button[data-action="accepted"]')!)
     fireEvent.click(screen.getByRole('button', { name: /confirm/i }))
@@ -42,9 +50,9 @@ describe('ThreatsTab', () => {
 
   it('Mitigate needs no rationale and a card click selects the threat', async () => {
     const model = await example()
-    const onTriage = vi.fn()
+    const onTriage = vi.fn(async () => {})
     const onSelect = vi.fn()
-    render(<ThreatsTab model={model} pendingTriage={[]} onTriage={onTriage} onComment={() => {}} onSelect={onSelect} />)
+    render(<ThreatsTab model={model} threads={threads()} onTriage={onTriage} onSelect={onSelect} />)
     const card = document.querySelector('[data-threat="T1"]') as HTMLElement
     fireEvent.click(card.querySelector('button[data-action="mitigate"]')!)
     expect(onTriage).toHaveBeenCalledWith({ threat: 'T1', status: 'mitigate' })
@@ -54,8 +62,8 @@ describe('ThreatsTab', () => {
 
   it('Mitigate closes an open rationale box', async () => {
     const model = await example()
-    const onTriage = vi.fn()
-    render(<ThreatsTab model={model} pendingTriage={[]} onTriage={onTriage} onComment={() => {}} />)
+    const onTriage = vi.fn(async () => {})
+    render(<ThreatsTab model={model} threads={threads()} onTriage={onTriage} />)
     const card = document.querySelector('[data-threat="T1"]') as HTMLElement
     fireEvent.click(card.querySelector('button[data-action="accepted"]')!)
     expect(screen.getByLabelText(/rationale/i)).toBeTruthy()
@@ -65,11 +73,59 @@ describe('ThreatsTab', () => {
   })
 })
 
+describe('threat and mitigation threads', () => {
+  it('Mitigate calls onTriage immediately and shows no pending note', async () => {
+    const model = await example()
+    const onTriage = vi.fn(async () => {})
+    render(<ThreatsTab model={model} threads={threads()} onTriage={onTriage} />)
+    fireEvent.click(document.querySelector('[data-threat="T1"] button[data-action="mitigate"]')!)
+    expect(onTriage).toHaveBeenCalledOnce()
+    expect(onTriage).toHaveBeenCalledWith({ threat: 'T1', status: 'mitigate' })
+    expect(document.querySelector('.pending-triage')).toBeNull()
+  })
+
+  it('pressed state follows model status', async () => {
+    const model = await example()
+    const t = model.threats.find(x => x.status === 'open')!
+    const as = (status: typeof t.status) => ({ ...model, threats: model.threats.map(x => (x.id === t.id ? { ...x, status } : x)) })
+    const pressed = () => ['mitigate', 'accepted', 'not-applicable'].map(a => document.querySelector(`[data-threat="${t.id}"] button[data-action="${a}"]`)?.getAttribute('aria-pressed'))
+    const { rerender } = render(<ThreatsTab model={as('open')} threads={threads()} onTriage={async () => {}} />)
+    expect(pressed()).toEqual(['false', 'false', 'false'])
+    rerender(<ThreatsTab model={as('accepted')} threads={threads()} onTriage={async () => {}} />)
+    expect(pressed()).toEqual(['false', 'true', 'false'])
+    rerender(<ThreatsTab model={as('mitigate')} threads={threads()} onTriage={async () => {}} />)
+    expect(pressed()).toEqual(['true', 'false', 'false'])
+  })
+
+  it('each threat card has its thread with Explain', async () => {
+    const model = await example()
+    const forTarget = vi.fn()
+    render(<ThreatsTab model={model} threads={threads({ forTarget })} onTriage={async () => {}} />)
+    for (const t of model.threats) {
+      const card = document.querySelector(`[data-threat="${t.id}"]`)!
+      expect(card.querySelector('.thread')).not.toBeNull()
+      expect(forTarget).toHaveBeenCalledWith({ type: 'threat', id: t.id })
+    }
+    const card = document.querySelector('[data-threat="T1"]')!
+    expect(card.querySelector('.thread')!.textContent).toContain('Explain')
+  })
+
+  it('each mitigation card has its thread', async () => {
+    const model = await example()
+    const forTarget = vi.fn()
+    render(<MitigationsTab model={model} threads={threads({ forTarget })} />)
+    for (const m of model.mitigations) {
+      expect(document.querySelector(`[data-mitigation="${m.id}"] .thread`)).not.toBeNull()
+      expect(forTarget).toHaveBeenCalledWith({ type: 'mitigation', id: m.id })
+    }
+  })
+})
+
 describe('MitigationsTab', () => {
   it('clicking a linked threat id selects it', async () => {
     const model = await example()
     const onSelectThreat = vi.fn()
-    render(<MitigationsTab model={model} onComment={() => {}} onSelectThreat={onSelectThreat} />)
+    render(<MitigationsTab model={model} threads={threads()} onSelectThreat={onSelectThreat} />)
     const m = model.mitigations[0]!
     fireEvent.click(screen.getAllByRole('button', { name: m.threats[0]! })[0]!)
     expect(onSelectThreat).toHaveBeenCalledWith(m.threats[0])
@@ -121,31 +177,13 @@ describe('StageBar actions', () => {
 })
 
 describe('fix round 1', () => {
-  it('pressed triage button toggles off and the pending note has undo', async () => {
-    const model = await example()
-    const onClear = vi.fn()
-    render(<ThreatsTab model={model} pendingTriage={[{ threat: 'T1', status: 'mitigate' }]} onTriage={() => {}} onClear={onClear} onComment={() => {}} />)
-    const card = document.querySelector('[data-threat="T1"]') as HTMLElement
-    fireEvent.click(card.querySelector('button[data-action="mitigate"]')!)
-    expect(onClear).toHaveBeenCalledWith('T1')
-    fireEvent.click(screen.getByRole('button', { name: /undo/i }))
-    expect(onClear).toHaveBeenCalledTimes(2)
-  })
-
-  it('hides triage buttons on mitigated threats but keeps Comment', async () => {
+  it('hides triage buttons on mitigated threats but keeps the thread', async () => {
     const model = await example()
     const id = model.threats.find(t => t.status === 'mitigated')!.id
-    render(<ThreatsTab model={model} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} />)
+    render(<ThreatsTab model={model} threads={threads()} onTriage={async () => {}} />)
     const card = document.querySelector(`[data-threat="${id}"]`) as HTMLElement
     expect(card.querySelector('button[data-action]')).toBeNull()
-    expect(card.textContent).toContain('Comment')
-  })
-
-  it('Send is enabled by triage alone and labelled with counts', () => {
-    const onSend = vi.fn()
-    render(<CommentPanel pending={[]} triageCount={1} onRemove={() => {}} onSend={onSend} disabled={false} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Send to agent (0 comments, 1 triage)' }))
-    expect(onSend).toHaveBeenCalledOnce()
+    expect(card.querySelector('textarea[aria-label="Reply"]')).not.toBeNull()
   })
 
   it('StageBar shows unsent count and Return mentions pending', () => {
@@ -205,30 +243,30 @@ describe('agent working on a stage change (issue #2)', () => {
   const empty = async () => ({ ...(await example()), threats: [], mitigations: [] })
 
   it('ThreatsTab shows a spinner instead of the empty state and zero counts', async () => {
-    render(<ThreatsTab model={await empty()} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} working />)
+    render(<ThreatsTab model={await empty()} threads={threads()} onTriage={async () => {}} working />)
     expect(screen.getByRole('status').textContent).toBe('Agent is identifying threats…')
     expect(screen.queryByText('No threats proposed yet.')).toBeNull()
     expect(document.querySelector('.threats .sum')).toBeNull()
   })
 
   it('ThreatsTab shows the empty state only when the agent is not working', async () => {
-    render(<ThreatsTab model={await empty()} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} />)
+    render(<ThreatsTab model={await empty()} threads={threads()} onTriage={async () => {}} />)
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByText('No threats proposed yet.')).toBeTruthy()
     expect(document.querySelector('.threats .sum')).not.toBeNull()
   })
 
   it('ThreatsTab keeps existing threats listed under the spinner', async () => {
-    render(<ThreatsTab model={await example()} pendingTriage={[]} onTriage={() => {}} onComment={() => {}} working />)
+    render(<ThreatsTab model={await example()} threads={threads()} onTriage={async () => {}} working />)
     expect(screen.getByRole('status').textContent).toBe('Agent is identifying threats…')
     expect(document.querySelector('[data-threat="T1"]')).not.toBeNull()
   })
 
   it('MitigationsTab shows a spinner instead of the empty state', async () => {
-    const { rerender } = render(<MitigationsTab model={await empty()} onComment={() => {}} working />)
+    const { rerender } = render(<MitigationsTab model={await empty()} threads={threads()} working />)
     expect(screen.getByRole('status').textContent).toBe('Agent is proposing mitigations…')
     expect(screen.queryByText('No mitigations proposed yet.')).toBeNull()
-    rerender(<MitigationsTab model={await empty()} onComment={() => {}} />)
+    rerender(<MitigationsTab model={await empty()} threads={threads()} />)
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByText('No mitigations proposed yet.')).toBeTruthy()
   })

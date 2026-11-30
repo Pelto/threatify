@@ -11,6 +11,8 @@ import { ThreatsTab } from './components/ThreatsTab.js'
 import { MitigationsTab } from './components/MitigationsTab.js'
 import { StageBar } from './components/StageBar.js'
 import { DraftFeed, DraftReady, draftHighlight } from './components/DraftFeed.js'
+import { useThreads } from './useThreads.js'
+import { postTriage } from './api.js'
 import { useComments } from './useComments.js'
 import { threatHighlight, useStageView } from './useStageView.js'
 import { useProposal } from './useProposal.js'
@@ -28,6 +30,12 @@ export function App() {
   const live = state?.model ?? null
   const draft = state?.draft ?? null
   const drafting = status === 'drafting'
+  const threads = useThreads(state)
+  const [triageError, setTriageError] = useState<string | null>(null)
+  const onTriage = async (t: Parameters<typeof postTriage>[0]) => {
+    setTriageError(null)
+    try { await postTriage(t) } catch (e) { setTriageError(e instanceof Error ? e.message : String(e)) }
+  }
   const comments = useComments(live, round, diagram)
   const proposal = useProposal(live, state?.rounds ?? [], status)
   const previewing = proposal.preview?.ok ? proposal.preview : null
@@ -57,6 +65,7 @@ export function App() {
           onSubmit={c => void sv.submit(c)}
         />
       </header>
+      {triageError && <div className="banner-error" role="alert">{triageError}</div>}
       {error && <div className="banner-error" role="alert">Connection problem: {error}</div>}
       {layoutError && <div className="banner-error" role="alert">{layoutError}</div>}
       <main className="main">
@@ -95,7 +104,7 @@ export function App() {
           {sv.view === 'model' && <Section title="Inspector">{live && <Inspector model={live} selection={selection} />}</Section>}
           {sv.view === 'threats' && live && (
             <Section title="Threats">
-              <ThreatsTab model={live} pendingTriage={sv.triage} onTriage={sv.onTriage} onClear={sv.onClear} readOnly={current.stage === 'done'} onComment={commentOn} selected={selection?.kind === 'threat' ? selection.id : undefined} onSelect={id => sv.selectThreat(id)} working={work?.toStage === 'threats'} since={work?.since} />
+              <ThreatsTab model={live} threads={threads} onTriage={onTriage} readOnly={current.stage === 'done'} selected={selection?.kind === 'threat' ? selection.id : undefined} onSelect={id => sv.selectThreat(id)} working={work?.toStage === 'threats'} since={work?.since} />
             </Section>
           )}
           {sv.view === 'done' && (
@@ -105,7 +114,7 @@ export function App() {
           )}
           {sv.view === 'mitigations' && live && (
             <Section title="Mitigations">
-              <MitigationsTab model={live} onComment={commentOn} onSelectThreat={id => sv.selectThreat(id, true)} working={work?.toStage === 'mitigations'} since={work?.since} />
+              <MitigationsTab model={live} threads={threads} readOnly={current.stage === 'done'} onSelectThreat={id => sv.selectThreat(id, true)} working={work?.toStage === 'mitigations'} since={work?.since} />
             </Section>
           )}
           <Section title="Your comments">
