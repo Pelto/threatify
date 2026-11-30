@@ -1,0 +1,136 @@
+import { useRef, useState, type KeyboardEvent } from 'react'
+import type { Model } from '@core/model/schema.js'
+import { EXPLAIN_TEXT, isAskedOfAgent, threadStatus } from '@core/review/threadModel.js'
+import type { Change, Message, Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
+import { opLine } from '../proposalPreview.js'
+import { Markdown } from '../markdown.js'
+import { EvidenceList } from './EvidenceList.js'
+import type { useThreads } from '../useThreads.js'
+
+export type ThreadProps = {
+  target: ThreadTarget
+  thread?: ThreadData
+  model: Model | null
+  readOnly?: boolean
+  actions: ReturnType<typeof useThreads>
+  collapsible?: boolean
+}
+
+const DECISION_LABEL = { accept: 'Accepted', reject: 'Rejected', override: 'Overridden' } as const
+
+type Shared = { model: Model | null; readOnly: boolean; actions: ThreadProps['actions'] }
+
+function ChangeItem({ change, model, readOnly, actions }: Shared & { change: Change }) {
+  const [overriding, setOverriding] = useState(false)
+  const [reason, setReason] = useState('')
+  const pushback = change.kind === 'pushback'
+  const open = !change.decision && !change.stale
+  const preview = open ? { onMouseEnter: () => actions.setPreview(change), onMouseLeave: () => actions.setPreview(null), onFocus: () => actions.setPreview(change), onBlur: () => actions.setPreview(null) } : {}
+  return (
+    <div className={`thread-change ${change.kind}`} data-change={change.id} {...preview}>
+      <div><strong>{pushback ? 'Pushback' : 'Change'}</strong> {change.reason}</div>
+      {change.ops.map((op, n) => {
+        const l = opLine(op, model)
+        return <div key={n} className="op" title={l.title}>{l.text}</div>
+      })}
+      {pushback && change.message && <Markdown text={change.message} />}
+      {pushback && <EvidenceList items={change.evidence ?? []} />}
+      {change.decision && (
+        <div className="muted">{DECISION_LABEL[change.decision.decision]}{change.decision.reason ? `: ${change.decision.reason}` : ''}</div>
+      )}
+      {change.stale && <div role="alert" className="stale"><strong>No longer applies</strong> <span>{change.stale.error}</span></div>}
+      {open && !readOnly && (
+        <div className="btns">
+          <button type="button" onClick={() => void actions.decide(change.id, { decision: 'accept' })}>{pushback ? 'Agree' : 'Accept'}</button>{' '}
+          {pushback
+            ? <button type="button" aria-pressed={overriding} onClick={() => setOverriding(o => !o)}>Override</button>
+            : <button type="button" onClick={() => void actions.decide(change.id, { decision: 'reject' })}>Reject</button>}
+          {pushback && overriding && (
+            <div>
+              <input placeholder="Reason for overriding" value={reason} onChange={e => setReason(e.target.value)} />{' '}
+              <button type="button" disabled={!reason.trim()} onClick={() => void actions.decide(change.id, { decision: 'override', reason: reason.trim() })}>Confirm override</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MessageView({ m, ...rest }: Shared & { m: Message }) {
+  if (m.author === 'event') return <div className="thread-event muted">{m.text}</div>
+  return (
+    <div className={`thread-msg ${m.author}`} data-author={m.author}>
+      <div className="thread-who muted">{m.author === 'user' ? 'You' : 'Agent'}</div>
+      <Markdown text={m.text} />
+      {m.changes?.map(c => <ChangeItem key={c.id} change={c} {...rest} />)}
+    </div>
+  )
+}
+
+export function Thread({ target, thread, model, readOnly = false, actions, collapsible = true }: ThreadProps) {
+  const [text, setText] = useState('')
+  const [posting, setPosting] = useState(false)
+  const busy = useRef(false)
+  const [expanded, setExpanded] = useState(false)
+
+  const status = thread ? threadStatus(thread, model) : 'idle'
+  const messages = thread?.messages ?? []
+  const itemTarget = target.type !== 'canvas' && target.type !== 'stage' ? target : undefined
+
+  if (thread && status === 'resolved' && collapsible && !expanded) {
+    return (
+      <div className="thread resolved">
+        <button type="button" className="link" onClick={() => setExpanded(true)}>Resolved · {messages.length} {messages.length === 1 ? 'message' : 'messages'}</button>
+      </div>
+    )
+  }
+
+  const send = async (body: string, explain?: boolean) => {
+    if (busy.current || !body.trim()) return
+    busy.current = true
+    setPosting(true)
+    try {
+      await actions.post(target, body, explain)
+      if (!explain) setText('')
+    } catch {
+      // the hook reports the error and the reply text stays
+    } finally {
+      busy.current = false
+      setPosting(false)
+    }
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      void send(text)
+    }
+  }
+  const lastAsked = messages.filter(isAskedOfAgent).at(-1)
+  const canExplain = itemTarget && !readOnly && !lastAsked?.explain
+  const canResolve = thread && !readOnly && target.type !== 'threat'
+
+  return (
+    <div className="thread" data-status={status}>
+      {messages.map(m => <MessageView key={m.id} m={m} model={model} readOnly={readOnly} actions={actions} />)}
+      {status === 'queued' && <div className="thread-status muted">Waiting for the agent</div>}
+      {status === 'replying' && <div className="thread-status muted">Agent is replying…</div>}
+      {actions.error && <div role="alert" className="error">{actions.error}</div>}
+      {!readOnly && (
+        <textarea
+          aria-label="Reply"
+          placeholder="Write a message (Enter to send, Shift+Enter for a new line)"
+          value={text}
+          disabled={posting}
+          onChange={e => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      )}
+      <div className="btns">
+        {canExplain && <button type="button" disabled={posting} onClick={() => void send(EXPLAIN_TEXT[itemTarget.type], true)}>Explain</button>}{' '}
+        {canResolve && thread.resolved && <button type="button" onClick={() => void actions.resolve(thread.id, false)}>Reopen</button>}
+        {canResolve && !thread.resolved && <button type="button" onClick={() => void actions.resolve(thread.id, true)}>Resolve</button>}
+      </div>
+    </div>
+  )
+}

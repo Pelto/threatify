@@ -132,3 +132,14 @@ button.link { border: 0; background: none; color: var(--accent); text-decoration
 .mermaid-block { overflow-x: auto; margin: 6px 0; }
 .mermaid-block svg { max-width: 100%; height: auto; }
 .mermaid-error { color: var(--error); font-size: 12px; margin: 4px 0; }
+.thread { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.thread textarea { width: 100%; min-height: 48px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+.thread-msg { background: var(--bg-2); border-radius: 6px; padding: 6px 8px; }
+.thread-msg.user { border-left: 3px solid var(--accent); }
+.thread-who { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.thread-event, .thread-status { font-size: 12px; }
+.thread-change { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
+.thread-change .op { font-family: ui-monospace, monospace; font-size: 12px; }
+.thread-change .stale { color: var(--warn); }
+.thread-change button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.thread .error { color: var(--error); font-size: 12px; }

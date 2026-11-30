@@ -2,7 +2,7 @@ import type { Issue } from '@core/model/issues.js'
 import type { Model } from '@core/model/schema.js'
 import type { LayoutState } from '@core/render/layoutState.js'
 import type { Draft, RoundInfo } from '@core/review/store.js'
-import type { ThreadsFile, reviewStatus } from '@core/review/threads.js'
+import type { Change, Message, Stage, StageEvent, Thread, ThreadTarget, ThreadsFile, reviewStatus } from '@core/review/threads.js'
 
 export type AppState = {
   model: Model | null
@@ -49,6 +49,18 @@ export const getState = () => call<AppState>('/api/state')
 export const submit = (body: unknown) => call<{ submission: unknown }>('/api/submit', json('POST', body))
 export const decide = (body: { round: number; decisions: unknown[] }) => call<object>('/api/decide', json('POST', body))
 export const putLayout = (state: LayoutState) => call<object>('/api/layout', json('PUT', state))
+
+export const postThread = (body: { target: ThreadTarget; text: string; explain?: boolean }) =>
+  call<{ thread: Thread; message: Message }>('/api/threads', json('POST', body))
+export const postMessage = (thread: string, body: { text: string; explain?: boolean }) =>
+  call<{ thread: Thread; message: Message }>(`/api/threads/${encodeURIComponent(thread)}/messages`, json('POST', body))
+export const resolveThread = (thread: string, resolved: boolean) =>
+  call<{ thread: Thread }>(`/api/threads/${encodeURIComponent(thread)}/${resolved ? 'resolve' : 'reopen'}`, json('POST', {}))
+export const decideChange = (change: string, body: { decision: NonNullable<Change['decision']>['decision']; reason?: string }) =>
+  call<object>(`/api/changes/${encodeURIComponent(change)}/decide`, json('POST', body))
+export const postTriage = (body: { threat: string; status: 'mitigate' | 'accepted' | 'not-applicable'; rationale?: string }) =>
+  call<object>('/api/triage', json('POST', body))
+export const postStage = (toStage: Stage) => call<{ event: StageEvent }>('/api/stage', json('POST', { toStage }))
 
 /** Subscribe to server "changed" events. Reconnects after 1 s; returns an unsubscribe function. */
 export function connectChanges(onChange: () => void): () => void {
