@@ -152,7 +152,7 @@ export async function startServer(opts: ServerOpts): Promise<RunningServer> {
     })
   if (opts.port !== undefined) await listen(opts.port)
   else {
-    // a deterministic port keeps the origin (and so localStorage drafts) stable across restarts
+    // a deterministic port keeps the origin (and so the page URL) stable across restarts
     try {
       await listen(defaultPort(folder))
     } catch (e) {

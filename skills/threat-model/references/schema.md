@@ -246,11 +246,12 @@ Rules:
 - `kind` is `change` or `pushback`. `reason` and `ops` are required. No other keys are allowed.
 - A `pushback` requires `message` and at least one `evidence` entry. It may carry `ops`: they are applied only if the user overrides the pushback.
 - Add ops carry the whole entity and must satisfy the schema above, including evidence. Remove ops are shown as ghosts in the page preview.
+- Each change item must apply on its own against the current model. `reply` validates the items of one reply cumulatively in order, but the user decides them one at a time, in any order: an item that depends on another one goes stale if it is accepted first. Put dependent ops in the same item.
 - A removed entity must not leave dangling references. Remove or update referrers in the same item.
 - `update` merges `set` into the existing entity (replacing the keys it names). Include the whole list when you change a list.
 - Ids are immutable: `update` cannot change `id`.
 - `scope` supports `update` only.
-- A reply is markdown, at most 20,000 characters, and is refused if it looks like it contains a secret.
+- A reply is markdown, at most 20,000 characters, and is refused if it looks like it contains a secret. So is a change item whose `reason` or pushback `message` does, or whose evidence `output` does (`possible-secret`); other warnings are printed to stderr and the reply is still posted.
 - To answer a stage event (`e-N`), reply to it: the reply posts in that stage's thread and the event stays open until a reply with `--final`. Replying to a thread (`th-N`) answers all its pending items.
 - Stage items to add (threats, mitigations) are `add` ops, one change item per entity.
 
@@ -288,5 +289,5 @@ If a decision no longer applies (an earlier accept changed the model), the serve
 - `threads[]`: `thread` (reply to it), `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` with `x`/`y`, or `stage` with a `stage` name), `history` (every message in the thread that is not itself pending: `author` is `user`, `agent` or `event`; agent messages carry their `changes` with any `decision`), and `pending`.
 - `pending[]` items: `message` (`id`, `text`, `explain`), `stale` (`change`, `error`, `kind`, `reason`, `ops`, and `message` for a pushback), `triage` (`id`, `text`; mitigations stage only).
 - `stages[]`: `event` (reply to it, finishing with `--final`) and `toStage`.
-- Items stay in the output until you reply to them. `--new` returns only items not yet picked up, plus unanswered stale changes, which are always returned (they carry no pickup mark).
+- Items stay in the output until you reply to them. `--new` returns only items not yet picked up, stale changes included: a stale change is marked picked up when it is delivered, like a message. Plain `await-review` keeps returning every unanswered item, stale changes too.
 - `{"status":"timeout"}` exits `2`. With `--timeout 0` and nothing waiting: `{"status":"none"}`, exit `0`. While the draft is open: exit `1`.
