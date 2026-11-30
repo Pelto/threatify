@@ -63,8 +63,8 @@ Work through these in order. Stages can be revisited.
 Open it now, before you investigate, so the user watches the model being built instead of waiting.
 
 - [ ] Run `threatify serve <folder>`. It prints `{"url","port","pid"}`. The port is deterministic per folder unless you pass `--port`. It runs fine with no `model.yaml` yet.
+- [ ] **Post the link to the user right away**, as your very next message after `serve` returns and before any other command: the full URL, including the `?key=` part, as a clickable link. Tell them the diagram fills in as you go and that you'll ask for feedback when the draft is done. Do not hold it back until you have run `progress` or started investigating. Keep the URL: you repeat it in every later message that points at the page (rule 12).
 - [ ] Run `threatify progress <folder> "<what you are about to do>"` (for example `"Scoping the orders flow in prod: reading infra/ first"`). This puts the page into drafting mode: it shows a live feed and blocks review until you finish the draft.
-- [ ] Give the user the full URL, including the `?key=` part, and tell them the diagram fills in as you go and that you'll ask for feedback when the draft is done. Keep the URL: you repeat it in every later message that points at the page (rule 12).
 
 ### 3. Discover and draft (live)
 
