@@ -85,7 +85,7 @@ const zodIssues = (e: z.ZodError, code: string, file: string): Issue[] =>
 
 const tmpName = (file: string) => path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`)
 
-async function writeFileAtomic(file: string, text: string): Promise<void> {
+export async function writeFileAtomic(file: string, text: string): Promise<void> {
   const tmp = tmpName(file)
   try {
     await fs.writeFile(tmp, text)
@@ -127,7 +127,7 @@ async function acquireLockFile(lock: string): Promise<void> {
 }
 
 /** Serialises mutating operations: per-folder promise chain in-process plus review/.lock across processes. */
-async function withReviewLock<T>(folder: string, fn: () => Promise<T>): Promise<T> {
+export async function withReviewLock<T>(folder: string, fn: () => Promise<T>): Promise<T> {
   const key = path.resolve(folder)
   const prev = chains.get(key) ?? Promise.resolve()
   const run = prev.catch(() => undefined).then(async () => {
@@ -148,7 +148,7 @@ async function withReviewLock<T>(folder: string, fn: () => Promise<T>): Promise<
   }
 }
 
-async function readOptional(file: string): Promise<string | undefined> {
+export async function readOptional(file: string): Promise<string | undefined> {
   try {
     return await fs.readFile(file, 'utf8')
   } catch (e) {
@@ -157,7 +157,7 @@ async function readOptional(file: string): Promise<string | undefined> {
   }
 }
 
-function parseJson(text: string, file: string): { ok: true; value: unknown } | { ok: false; issues: Issue[] } {
+export function parseJson(text: string, file: string): { ok: true; value: unknown } | { ok: false; issues: Issue[] } {
   try {
     return { ok: true, value: JSON.parse(text) }
   } catch (e) {
@@ -165,7 +165,7 @@ function parseJson(text: string, file: string): { ok: true; value: unknown } | {
   }
 }
 
-const reviewDir = (folder: string) => path.join(folder, 'review')
+export const reviewDir = (folder: string) => path.join(folder, 'review')
 const roundName = (n: number) => `round-${String(n).padStart(2, '0')}`
 
 async function roundNumbers(folder: string): Promise<number[]> {
