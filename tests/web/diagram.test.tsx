@@ -301,20 +301,21 @@ describe('Diagram zoom and pan', () => {
 })
 
 describe('StageBar', () => {
+  const base = { working: 0, queued: 0, listeningAt: null, gate: { threatsDone: true }, unresolved: 0, undecided: 0 }
   it('shows the status line and error banner', () => {
     render(
-      <StageBar stage="threats" status="awaiting-user" issues={[{ level: 'error', code: 'x', path: 'a.b', message: 'broken ref' }]} />,
+      <StageBar {...base} stage="threats" status="awaiting-user" issues={[{ level: 'error', code: 'x', path: 'a.b', message: 'broken ref' }]} />,
     )
     expect(screen.getByText('Waiting for you')).toBeTruthy()
     expect(screen.getByText('Threats').tagName).toBe('B')
     expect(screen.getByRole('alert').textContent).toContain('broken ref')
   })
   it.each([
-    ['drafting', 'Agent is drafting the model…'],
-    ['agent-working', 'Agent is working on your comments…'],
-    ['awaiting-decisions', 'Proposal ready — review it'],
-  ] as const)('status %s', (status, text) => {
-    render(<StageBar stage="model" status={status} />)
+    ['drafting', 0, 'Agent is drafting the model…'],
+    ['agent-working', 1, 'Agent is working on 1 message…'],
+    ['agent-working', 3, 'Agent is working on 3 messages…'],
+  ] as const)('status %s with %i queued', (status, working, text) => {
+    render(<StageBar {...base} stage="model" status={status} working={working} queued={working} listeningAt={new Date().toISOString()} />)
     expect(screen.getByText(text)).toBeTruthy()
   })
 })

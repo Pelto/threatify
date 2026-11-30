@@ -1,18 +1,20 @@
-import type { CommentTarget } from '@core/review/store.js'
 import type { Model } from '@core/model/schema.js'
 import { AgentWorking } from './AgentWorking.js'
+import { Thread } from './Thread.js'
+import type { useThreads } from '../useThreads.js'
 
 export type MitigationsTabProps = {
   model: Model
-  onComment: (target: CommentTarget) => void
+  threads: ReturnType<typeof useThreads>
+  readOnly?: boolean
   onSelectThreat?: (id: string) => void
   /** The agent is proposing mitigations (pending stage change to mitigations). */
   working?: boolean
-  /** When that round was submitted, for the elapsed counter. */
+  /** When that stage change was posted, for the elapsed counter. */
   since?: string
 }
 
-export function MitigationsTab({ model, onComment, onSelectThreat, working, since }: MitigationsTabProps) {
+export function MitigationsTab({ model, threads, readOnly, onSelectThreat, working, since }: MitigationsTabProps) {
   const spinner = working && <AgentWorking label="Agent is proposing mitigations…" since={since} />
   if (model.mitigations.length === 0) return spinner || <p className="muted">No mitigations proposed yet.</p>
   return (
@@ -32,7 +34,7 @@ export function MitigationsTab({ model, onComment, onSelectThreat, working, sinc
           <p>{m.description}</p>
           <div className="lbl">change</div>
           <pre className="change">{m.change}</pre>
-          <div className="btns"><button type="button" onClick={() => onComment({ type: 'mitigation', id: m.id })}>Comment</button></div>
+          <Thread target={{ type: 'mitigation', id: m.id }} thread={threads.forTarget({ type: 'mitigation', id: m.id })} model={model} readOnly={readOnly} actions={threads} />
         </div>
       ))}
     </div>

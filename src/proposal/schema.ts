@@ -21,42 +21,26 @@ const RemoveOp = z.strictObject({ op: z.literal('remove'), entity: EntityKindSch
 export const OpSchema = z.union([AddOp, UpdateOp, UpdateScopeOp, RemoveOp])
 export type Op = z.infer<typeof OpSchema>
 
-export const ProposalItemSchema = z
-  .strictObject({
-    id: nonEmpty,
-    kind: z.enum(['change', 'pushback']),
-    reason: nonEmpty,
-    comment: z.string().optional(),
-    ops: z.array(OpSchema),
-    message: z.string().optional(),
-    evidence: z.array(EvidenceSchema).optional(),
-  })
-  .superRefine((item, ctx) => {
-    if (item.kind !== 'pushback') return
-    if (!item.message) ctx.addIssue({ code: 'custom', path: ['message'], message: 'a pushback requires a message' })
-    if (!item.evidence?.length) {
-      ctx.addIssue({ code: 'custom', path: ['evidence'], message: 'a pushback requires at least one evidence entry' })
-    }
-  })
-export type ProposalItem = z.infer<typeof ProposalItemSchema>
-
-export const ProposalSchema = z.strictObject({
-  round: z.number().int().min(1),
+/** The fields of a change item (an agent-proposed change or pushback). */
+export const changeItemFields = {
+  kind: z.enum(['change', 'pushback']),
+  reason: nonEmpty,
+  ops: z.array(OpSchema),
   message: z.string().optional(),
-  items: z.array(ProposalItemSchema),
-})
-export type Proposal = z.infer<typeof ProposalSchema>
+  evidence: z.array(EvidenceSchema).optional(),
+}
 
-export const DecisionSchema = z.strictObject({
-  item: nonEmpty,
-  decision: z.enum(['accept', 'reject', 'override']),
-  reason: z.string().optional(),
-})
-export type Decision = z.infer<typeof DecisionSchema>
+type PushbackShape = { kind: 'change' | 'pushback'; message?: string | undefined; evidence?: unknown[] | undefined }
 
-export const DecisionsSchema = z.strictObject({
-  round: z.number().int().min(1),
-  decidedAt: nonEmpty,
-  decisions: z.array(DecisionSchema),
-})
-export type Decisions = z.infer<typeof DecisionsSchema>
+/** A pushback must explain itself and carry evidence. Shared by the change schemas (zod forbids `.omit` on refined objects). */
+export const pushbackRules = (item: PushbackShape, ctx: z.RefinementCtx): void => {
+  if (item.kind !== 'pushback') return
+  if (!item.message) ctx.addIssue({ code: 'custom', path: ['message'], message: 'a pushback requires a message' })
+  if (!item.evidence?.length) {
+    ctx.addIssue({ code: 'custom', path: ['evidence'], message: 'a pushback requires at least one evidence entry' })
+  }
+}
+
+/** What the agent attaches to a thread reply. */
+export const ChangeItemSchema = z.strictObject(changeItemFields).superRefine(pushbackRules)
+export type ChangeItem = z.infer<typeof ChangeItemSchema>

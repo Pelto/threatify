@@ -14,6 +14,7 @@ test('creates dated slug folder with collision suffix and gitkeeps', async () =>
   expect(path.basename(c)).toBe('2026-11-29-orders-api-3')
   await fs.stat(path.join(a, 'review/.gitkeep'))
   await fs.stat(path.join(a, 'attachments/.gitkeep'))
+  expect((await fs.readFile(path.join(a, 'review/.gitignore'), 'utf8')).split('\n')).toEqual(expect.arrayContaining(['.listening', '.lock']))
 })
 
 test('rejects slugs that slugify to empty', async () => {

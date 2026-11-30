@@ -103,7 +103,7 @@ test('pans by dragging empty canvas or scrolling, and pins land where clicked wh
   const b = await box(page, 'svg.tf-root')
   expect(b.x - a.x).toBeCloseTo(60, 0)
   expect(b.y - a.y).toBeCloseTo(40, 0)
-  await expect(page.getByText('Comment on the canvas')).toHaveCount(0) // a pan is not a click
+  await expect(page.getByRole('heading', { name: 'Canvas thread' })).toHaveCount(0) // a pan is not a click
 
   await page.mouse.wheel(30, 50)
   await expect.poll(async () => (await box(page, 'svg.tf-root')).y).toBeCloseTo(b.y - 50, 0)
@@ -111,7 +111,7 @@ test('pans by dragging empty canvas or scrolling, and pins land where clicked wh
 
   const q = await emptyCanvasPoint(page)
   await page.mouse.click(q.x, q.y)
-  await page.getByRole('textbox', { name: /Comment on the canvas/ }).fill('Empty corner')
+  await page.locator('section', { has: page.getByRole('heading', { name: 'Canvas thread' }) }).getByRole('textbox', { name: 'Reply' }).fill('Empty corner')
   await page.keyboard.press('Enter')
   const pin = await box(page, '.tf-overlay .pin circle')
   expect(pin.x + pin.width / 2).toBeCloseTo(q.x, -0.5)

@@ -5,6 +5,7 @@ import { expect, test } from 'vitest'
 import { parse } from 'yaml'
 import type { ZodObject } from 'zod'
 import { ElementSchema, FlowSchema, ThreatSchema } from '../../src/model/schema.js'
+import { ChangeItemSchema } from '../../src/proposal/schema.js'
 
 const REPO = path.resolve(__dirname, '../..')
 const SKILL_DIR = path.join(REPO, 'skills/threat-model')
@@ -48,6 +49,27 @@ test.each([
 ] as [string, ZodObject][])('schema.md %s table matches the zod schema', async (heading, schema) => {
   const fields = tableFields(await read('references/schema.md'), heading)
   expect([...fields].sort()).toEqual(Object.keys(schema.shape).sort())
+})
+
+test('SKILL.md documents reply and not proposal.yaml', async () => {
+  const text = await read('SKILL.md')
+  expect(text).toContain('threatify reply')
+  expect(text).toContain('--final')
+  expect(text).toContain('await-review <folder> --new')
+  expect(text).not.toContain('proposal.yaml')
+  expect(text).not.toContain('round-NN')
+})
+
+test('schema.md change example parses with ChangeItemSchema', async () => {
+  const md = await read('references/schema.md')
+  const start = md.indexOf('\n## Replies and changes\n')
+  expect(start).toBeGreaterThanOrEqual(0)
+  const m = /```yaml\n([\s\S]*?)\n```/.exec(md.slice(start))
+  expect(m).not.toBeNull()
+  const items = parse(m![1]!) as unknown[]
+  expect(Array.isArray(items)).toBe(true)
+  expect(items.length).toBeGreaterThan(0)
+  for (const item of items) expect(ChangeItemSchema.safeParse(item).success, JSON.stringify(item)).toBe(true)
 })
 
 test('bin/threatify validate on the example exits 0', async () => {

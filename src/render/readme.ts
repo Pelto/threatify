@@ -2,7 +2,7 @@ import { stringify } from 'yaml'
 import { parseFileRef } from '../model/fileref.js'
 import { permalink } from '../model/permalink.js'
 import type { Evidence, Model, Threat } from '../model/schema.js'
-import type { RoundInfo } from '../review/store.js'
+import type { ThreadsFile } from '../review/threads.js'
 import { boundariesCrossed } from './graph.js'
 import { stripControl } from './sanitize.js'
 
@@ -96,29 +96,29 @@ function renderThreat(model: Model, t: Threat): string {
   return out.join('\n')
 }
 
-function corrections(rounds: RoundInfo[]): string[] {
+/** Lines for accepted changes, overridden pushbacks and upheld pushbacks, labelled by thread target. */
+export function corrections(threads: ThreadsFile): string[] {
   const lines: string[] = []
-  for (const r of [...rounds].sort((a, b) => a.round - b.round)) {
-    if (!r.proposal || !r.decisions) continue
-    const items = new Map(r.proposal.items.map(i => [i.id, i]))
-    for (const d of r.decisions.decisions) {
-      const item = items.get(d.item)
-      if (!item) continue
-      if (item.kind === 'change' && d.decision === 'accept') {
-        lines.push(`Round ${r.round}: ${oneLine(item.reason)}`)
-      } else if (item.kind === 'pushback' && d.decision === 'override') {
-        lines.push(
-          `Round ${r.round} (override): ${oneLine(item.reason)}${d.reason ? ` — user: ${oneLine(d.reason)}` : ''}`,
-        )
-      } else if (item.kind === 'pushback' && d.decision === 'accept') {
-        lines.push(`Round ${r.round} (agent pushback upheld): ${oneLine(item.message ?? item.reason)}`)
+  for (const t of threads.threads) {
+    const label = t.target.type === 'canvas' ? 'canvas' : t.target.type === 'stage' ? t.target.stage : t.target.id
+    for (const m of t.messages) {
+      for (const c of m.changes ?? []) {
+        const d = c.decision
+        if (!d) continue
+        if (c.kind === 'change' && d.decision === 'accept') {
+          lines.push(`${oneLine(label)}: ${oneLine(c.reason)}`)
+        } else if (c.kind === 'pushback' && d.decision === 'override') {
+          lines.push(`${oneLine(label)} (override): ${oneLine(c.reason)}${d.reason ? ` — user: ${oneLine(d.reason)}` : ''}`)
+        } else if (c.kind === 'pushback' && d.decision === 'accept') {
+          lines.push(`${oneLine(label)} (agent pushback upheld): ${oneLine(c.message ?? c.reason)}`)
+        }
       }
     }
   }
   return lines
 }
 
-export function renderReadme(model: Model, rounds: RoundInfo[], opts: { diagramFile: string }): string {
+export function renderReadme(model: Model, threads: ThreadsFile, opts: { diagramFile: string }): string {
   const counts: Record<string, number> = {}
   for (const [s] of STATUS_GROUPS) counts[s] = model.threats.filter(t => t.status === s).length
   const front = stringify({
@@ -199,7 +199,7 @@ export function renderReadme(model: Model, rounds: RoundInfo[], opts: { diagramF
   }
 
   sections.push('## Corrections made during review')
-  const cs = corrections(rounds)
+  const cs = corrections(threads)
   sections.push(cs.length ? cs.map(c => `- ${c}`).join('\n') : 'None.')
 
   return sections.join('\n\n') + '\n'

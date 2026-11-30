@@ -1,8 +1,11 @@
 import { useState } from 'react'
-import type { CommentTarget, Triage } from '@core/review/store.js'
 import type { Model, Threat } from '@core/model/schema.js'
 import { EvidenceList } from './EvidenceList.js'
 import { AgentWorking } from './AgentWorking.js'
+import { Thread } from './Thread.js'
+import type { useThreads } from '../useThreads.js'
+
+type TriageInput = { threat: string; status: 'mitigate' | 'accepted' | 'not-applicable'; rationale?: string }
 
 const GROUPS: [Threat['status'], string][] = [
   ['open', 'Open'],
@@ -22,38 +25,42 @@ export function severity(t: Threat): 'h' | 'm' | 'l' | 'ok' | 'na' {
 
 export type ThreatsTabProps = {
   model: Model
-  pendingTriage: Triage[]
-  onTriage: (t: Triage) => void
-  onClear?: (threat: string) => void
+  threads: ReturnType<typeof useThreads>
+  /** Applies to model.yaml immediately. */
+  onTriage: (t: TriageInput) => Promise<void>
   readOnly?: boolean
-  onComment: (target: CommentTarget) => void
   selected?: string
   onSelect?: (id: string) => void
   /** The agent is identifying threats (pending stage change to threats). */
   working?: boolean
-  /** When that round was submitted, for the elapsed counter. */
+  /** When that stage change was posted, for the elapsed counter. */
   since?: string
 }
 
-type CardProps = Pick<ThreatsTabProps, 'onTriage' | 'onClear' | 'onComment' | 'onSelect' | 'readOnly'> & { t: Threat; pending?: Triage; selected: boolean }
+type CardProps = Pick<ThreatsTabProps, 'model' | 'threads' | 'onTriage' | 'onSelect' | 'readOnly'> & { t: Threat; selected: boolean }
 
-function ThreatCard({ t, pending, selected, onTriage, onClear, onComment, onSelect, readOnly }: CardProps) {
+function ThreatCard({ t, model, threads, selected, onTriage, onSelect, readOnly }: CardProps) {
   const [asking, setAsking] = useState<'accepted' | 'not-applicable' | null>(null)
   const [rationale, setRationale] = useState('')
   const [missing, setMissing] = useState(false)
   // mitigated status comes from existing controls, so there is nothing to triage
   const triageable = !readOnly && t.status !== 'mitigated'
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn() }
-  const confirm = () => {
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const run = async (input: TriageInput): Promise<boolean> => {
+    if (busy) return false
+    setBusy(true); setFailure(null)
+    try { await onTriage(input); return true } catch (e) { setFailure(e instanceof Error ? e.message : String(e)); return false } finally { setBusy(false) }
+  }
+  const confirm = async () => {
     if (!asking) return
     if (!rationale.trim()) return setMissing(true)
-    onTriage({ threat: t.id, status: asking, rationale: rationale.trim() })
-    setAsking(null); setRationale(''); setMissing(false)
+    if (await run({ threat: t.id, status: asking, rationale: rationale.trim() })) { setAsking(null); setRationale(''); setMissing(false) }
   }
   const mitigate = () => {
     setAsking(null); setRationale(''); setMissing(false)
-    if (pending?.status === 'mitigate') onClear?.(t.id)
-    else onTriage({ threat: t.id, status: 'mitigate' })
+    void run({ threat: t.id, status: 'mitigate' })
   }
   return (
     <div className={`thr thr-${severity(t)}${selected ? ' thr-selected' : ''}`} data-threat={t.id} onClick={() => onSelect?.(t.id)}>
@@ -72,22 +79,16 @@ function ThreatCard({ t, pending, selected, onTriage, onClear, onComment, onSele
         <span className="chip">{t.impact} impact · {t.likelihood} likelihood</span>
       </div>
       {t.rationale && <p className="muted">Rationale: {t.rationale}</p>}
-      {pending && !readOnly && (
-        <p className="pending-triage" data-pending={pending.status}>
-          Pending: <b>{pending.status}</b>{pending.rationale ? ` — ${pending.rationale}` : ''} (sent with your next Send){' '}
-          <button type="button" className="link" onClick={stop(() => onClear?.(t.id))}>undo</button>
-        </p>
-      )}
       <div className="btns">
         {triageable && (
           <>
-            <button type="button" data-action="mitigate" aria-pressed={pending?.status === 'mitigate'} onClick={stop(mitigate)}>Mitigate</button>
-            <button type="button" data-action="accepted" aria-pressed={pending?.status === 'accepted'} onClick={stop(() => (pending?.status === 'accepted' ? onClear?.(t.id) : setAsking('accepted')))}>Accept risk</button>
-            <button type="button" data-action="not-applicable" aria-pressed={pending?.status === 'not-applicable'} onClick={stop(() => (pending?.status === 'not-applicable' ? onClear?.(t.id) : setAsking('not-applicable')))}>Not applicable</button>
+            <button type="button" data-action="mitigate" aria-pressed={t.status === 'mitigate'} disabled={busy} onClick={stop(mitigate)}>Mitigate</button>
+            <button type="button" data-action="accepted" aria-pressed={t.status === 'accepted'} disabled={busy} onClick={stop(() => setAsking('accepted'))}>Accept risk</button>
+            <button type="button" data-action="not-applicable" aria-pressed={t.status === 'not-applicable'} disabled={busy} onClick={stop(() => setAsking('not-applicable'))}>Not applicable</button>
           </>
         )}
-        <button type="button" onClick={stop(() => onComment({ type: 'threat', id: t.id }))}>Comment</button>
       </div>
+      {failure && !asking && <p className="banner-error" role="alert">{failure}</p>}
       {asking && triageable && (
         <div className="rationale" onClick={e => e.stopPropagation()}>
           <label>
@@ -95,18 +96,21 @@ function ThreatCard({ t, pending, selected, onTriage, onClear, onComment, onSele
             <textarea value={rationale} onChange={e => { setRationale(e.target.value); setMissing(false) }} />
           </label>
           {missing && <p className="banner-error" role="alert">A rationale is required.</p>}
-          <button type="button" className="primary" onClick={confirm}>Confirm</button>
+          {failure && <p className="banner-error" role="alert">{failure}</p>}
+          <button type="button" className="primary" disabled={busy} onClick={() => void confirm()}>Confirm</button>
           <button type="button" onClick={() => { setAsking(null); setMissing(false) }}>Cancel</button>
         </div>
       )}
+      <div onClick={e => e.stopPropagation()}>
+        <Thread target={{ type: 'threat', id: t.id }} thread={threads.forTarget({ type: 'threat', id: t.id })} model={model} readOnly={readOnly} actions={threads} />
+      </div>
     </div>
   )
 }
 
-export function ThreatsTab({ model, pendingTriage, onTriage, onClear, readOnly, onComment, selected, onSelect, working, since }: ThreatsTabProps) {
+export function ThreatsTab({ model, threads, onTriage, readOnly, selected, onSelect, working, since }: ThreatsTabProps) {
   const open = model.threats.filter(t => t.status === 'open' || t.status === 'mitigate')
   const count = (impact: Threat['impact']) => open.filter(t => t.impact === impact).length
-  const pendingFor = (id: string) => pendingTriage.find(p => p.threat === id)
   const empty = model.threats.length === 0
   return (
     <div className="threats">
@@ -126,7 +130,7 @@ export function ThreatsTab({ model, pendingTriage, onTriage, onClear, readOnly, 
           <div key={status}>
             <h4>{heading}</h4>
             {ts.map(t => (
-              <ThreatCard key={t.id} t={t} pending={pendingFor(t.id)} selected={selected === t.id} onTriage={onTriage} onClear={onClear} readOnly={readOnly} onComment={onComment} onSelect={onSelect} />
+              <ThreatCard key={t.id} t={t} model={model} threads={threads} selected={selected === t.id} onTriage={onTriage} readOnly={readOnly} onSelect={onSelect} />
             ))}
           </div>
         )

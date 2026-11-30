@@ -1,0 +1,426 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { beforeEach, expect, test } from 'vitest'
+import { loadModel, saveModel } from '../../src/model/io.js'
+import type { ChangeItem } from '../../src/proposal/schema.js'
+import { ConflictError } from '../../src/review/store.js'
+import {
+  EXPLAIN_TEXT,
+  NotFoundError,
+  currentStage,
+  decideChange,
+  markPickedUp,
+  pendingItems,
+  postMessage,
+  postStageEvent,
+  postToThread,
+  readThreads,
+  reply,
+  reviewStatus,
+  setResolved,
+  isThreadResolved,
+  threadStatus,
+  triage,
+} from '../../src/review/threads.js'
+
+const EX = 'skills/threat-model/references/example'
+let dir: string
+const writeDraft = async (done: boolean) => {
+  await fs.mkdir(path.join(dir, 'review'), { recursive: true })
+  await fs.writeFile(
+    path.join(dir, 'review/draft.json'),
+    JSON.stringify({ startedAt: '2026-01-01T00:00:00Z', done, entries: [] }),
+  )
+}
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'threatify-threads-'))
+  const r = await loadModel(EX)
+  if (!r.ok) throw new Error('fixture')
+  await saveModel(dir, r.model)
+  await writeDraft(true)
+})
+
+const el = { type: 'element' as const, id: 'orders-fn' }
+
+test('postMessage creates one thread per item and appends to it', async () => {
+  const a = await postMessage(dir, el, { text: 'one' })
+  const b = await postMessage(dir, el, { text: ' two ' })
+  expect(a.thread.id).toBe('th-1')
+  expect(a.message.id).toBe('m-1')
+  expect(b.thread.id).toBe('th-1')
+  expect(b.message.id).toBe('m-2')
+  expect(b.message.text).toBe('two')
+  const f = await readThreads(dir)
+  expect(f.threads).toHaveLength(1)
+  expect(f.threads[0]!.messages.map(m => m.id)).toEqual(['m-1', 'm-2'])
+  expect(f.threads[0]!.messages[0]!.author).toBe('user')
+})
+
+test('empty text is refused', async () => {
+  await expect(postMessage(dir, el, { text: '   ' })).rejects.toBeInstanceOf(ConflictError)
+})
+
+test('canvas posts always open a new thread', async () => {
+  const c = { type: 'canvas' as const, x: 1, y: 2 }
+  expect((await postMessage(dir, c, { text: 'a' })).thread.id).toBe('th-1')
+  expect((await postMessage(dir, c, { text: 'b' })).thread.id).toBe('th-2')
+})
+
+test('posting reopens a resolved thread', async () => {
+  await postMessage(dir, el, { text: 'a' })
+  expect((await setResolved(dir, 'th-1', true)).resolved).toBe(true)
+  const r = await postMessage(dir, el, { text: 'b' })
+  expect(r.thread.resolved).toBe(false)
+  await setResolved(dir, 'th-1', true)
+  expect((await postToThread(dir, 'th-1', { text: 'c' })).thread.resolved).toBe(false)
+  await expect(setResolved(dir, 'th-9', true)).rejects.toBeInstanceOf(NotFoundError)
+  await expect(postToThread(dir, 'th-9', { text: 'c' })).rejects.toBeInstanceOf(NotFoundError)
+})
+
+test('a threat thread cannot be resolved or reopened directly', async () => {
+  await postMessage(dir, { type: 'threat', id: 'T1' }, { text: 'a' })
+  await expect(setResolved(dir, 'th-1', true)).rejects.toBeInstanceOf(ConflictError)
+  await expect(setResolved(dir, 'th-1', false)).rejects.toBeInstanceOf(ConflictError)
+})
+
+test('explain requires the fixed text and an item target', async () => {
+  await expect(postMessage(dir, { type: 'threat', id: 'T1' }, { text: 'other', explain: true })).rejects.toBeInstanceOf(ConflictError)
+  await expect(
+    postMessage(dir, { type: 'canvas', x: 0, y: 0 }, { text: EXPLAIN_TEXT.threat, explain: true }),
+  ).rejects.toBeInstanceOf(ConflictError)
+  const r = await postMessage(dir, { type: 'threat', id: 'T1' }, { text: EXPLAIN_TEXT.threat, explain: true })
+  expect(r.message.explain).toBe(true)
+})
+
+test('stage event supersedes an unanswered one and sets the stage', async () => {
+  expect(currentStage(await readThreads(dir))).toBe('model')
+  const e1 = await postStageEvent(dir, 'threats')
+  const e2 = await postStageEvent(dir, 'mitigations')
+  expect(e1.id).toBe('e-1')
+  expect(e2.id).toBe('e-2')
+  const f = await readThreads(dir)
+  expect(f.events[0]!.superseded).toBe(true)
+  expect(f.events[1]!.superseded).toBeUndefined()
+  expect(currentStage(f)).toBe('mitigations')
+})
+
+test('refuses while drafting and once done', async () => {
+  await writeDraft(false)
+  await expect(postMessage(dir, el, { text: 'a' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(postStageEvent(dir, 'threats')).rejects.toBeInstanceOf(ConflictError)
+  await writeDraft(true)
+  await postMessage(dir, el, { text: 'a' })
+  await postStageEvent(dir, 'done')
+  await expect(postMessage(dir, el, { text: 'b' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(postToThread(dir, 'th-1', { text: 'b' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(setResolved(dir, 'th-1', true)).rejects.toBeInstanceOf(ConflictError)
+  await expect(postStageEvent(dir, 'model')).rejects.toBeInstanceOf(ConflictError)
+})
+
+test('concurrent posts are not lost', async () => {
+  await Promise.all(Array.from({ length: 10 }, (_, i) => postMessage(dir, el, { text: `m${i}` })))
+  const f = await readThreads(dir)
+  expect(f.threads).toHaveLength(1)
+  const ids = f.threads[0]!.messages.map(m => m.id)
+  expect(ids).toHaveLength(10)
+  expect(new Set(ids).size).toBe(10)
+})
+
+test('stage target threads are one per stage', async () => {
+  const a = await postMessage(dir, { type: 'stage', stage: 'model' }, { text: 'a' })
+  const b = await postMessage(dir, { type: 'stage', stage: 'model' }, { text: 'b' })
+  const c = await postMessage(dir, { type: 'stage', stage: 'threats' }, { text: 'c' })
+  expect(b.thread.id).toBe(a.thread.id)
+  expect(c.thread.id).not.toBe(a.thread.id)
+})
+
+test('malformed threads.json reads as empty', async () => {
+  await fs.writeFile(path.join(dir, 'review/threads.json'), '{not json')
+  expect(await readThreads(dir)).toEqual({ threads: [], events: [] })
+  await fs.writeFile(path.join(dir, 'review/threads.json'), '{"threads":"x"}')
+  expect(await readThreads(dir)).toEqual({ threads: [], events: [] })
+})
+
+// ---- agent side -------------------------------------------------------------
+
+const move = { kind: 'change' as const, reason: 'r', ops: [{ op: 'update' as const, entity: 'element' as const, id: 'orders-fn', set: { boundary: 'vpc' } }] }
+const T = { type: 'threat' as const, id: 'T1' }
+const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s))
+
+test('pendingItems lists unanswered messages and stages', async () => {
+  await postMessage(dir, el, { text: 'q1' }, at(1))
+  await postToThread(dir, 'th-1', { text: 'q2', explain: false }, at(2))
+  await postStageEvent(dir, 'threats', at(3))
+  const p = pendingItems(await readThreads(dir))
+  expect(p.stages).toEqual([{ event: 'e-1', toStage: 'threats' }])
+  expect(p.threads).toHaveLength(1)
+  expect(p.threads[0]!.thread).toBe('th-1')
+  expect(p.threads[0]!.history).toEqual([])
+  expect(p.threads[0]!.pending).toEqual([
+    { type: 'message', id: 'm-1', text: 'q1', explain: false },
+    { type: 'message', id: 'm-2', text: 'q2', explain: false },
+  ])
+})
+
+test('newOnly skips picked-up items', async () => {
+  await postMessage(dir, el, { text: 'q1' })
+  await postStageEvent(dir, 'threats')
+  await markPickedUp(dir, pendingItems(await readThreads(dir)), at(5))
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages[0]!.pickedUpAt).toBe(at(5).toISOString())
+  expect(pendingItems(f, { newOnly: true })).toEqual({ threads: [], stages: [] })
+  expect(pendingItems(f).threads).toHaveLength(1)
+  await postToThread(dir, 'th-1', { text: 'q2' })
+  const again = pendingItems(await readThreads(dir), { newOnly: true })
+  expect(again.threads[0]!.pending.map(x => 'id' in x && x.id)).toEqual(['m-2'])
+  expect(again.threads[0]!.history.map(m => m.id)).toEqual(['m-1'])
+})
+
+test('reply answers every pending item in the thread at once', async () => {
+  for (const t of ['a', 'b', 'c']) await postMessage(dir, el, { text: t })
+  const r = await reply(dir, 'th-1', { text: 'answer' })
+  expect(r).toEqual({ thread: 'th-1', message: 'm-4' })
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages.slice(0, 3).map(m => m.answeredBy)).toEqual(['m-4', 'm-4', 'm-4'])
+  expect(f.threads[0]!.messages[3]!.author).toBe('agent')
+  expect(pendingItems(f).threads).toEqual([])
+})
+
+test('reply refuses a secret, 20001 chars, and a change whose op targets a missing id', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const before = await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')
+  const bad = { kind: 'change' as const, reason: 'r', ops: [{ op: 'update' as const, entity: 'element' as const, id: 'nope', set: {} }] }
+  const cases: [{ text: string; changes?: (typeof bad)[] }, string][] = [
+    [{ text: 'password: hunter2hunter2' }, 'possible-secret'],
+    [{ text: 'x'.repeat(20_001) }, 'reply-too-long'],
+    [{ text: 'ok', changes: [bad] }, 'id-missing'],
+  ]
+  for (const [input, code] of cases) {
+    const r = await reply(dir, 'th-1', input)
+    expect('ok' in r && r.ok === false && r.issues.map(i => i.code)).toEqual([code])
+  }
+  expect(await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')).toBe(before)
+  await expect(reply(dir, 'th-9', { text: 'x' })).rejects.toBeInstanceOf(NotFoundError)
+})
+
+test('reply refuses possible-secret in evidence output, change reason and pushback message', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const before = await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')
+  const leak = 'password: hunter2hunter2'
+  const ev = { kind: 'verified' as const, method: 'cli', description: 'd', at: '2026-01-01T00:00:00Z', output: leak }
+  const pushback = { kind: 'pushback' as const, reason: 'r', ops: [], message: 'm', evidence: [ev] }
+  const cases: [ChangeItem, string][] = [
+    [{ ...pushback, message: leak, evidence: [{ kind: 'asserted' as const, reason: 'seen' }] }, 'changes.0.message'],
+    [{ ...move, reason: leak }, 'changes.0.reason'],
+    [pushback, 'changes.0.evidence.0'],
+  ]
+  for (const [change, p] of cases) {
+    const r = await reply(dir, 'th-1', { text: 'ok', changes: [change] })
+    expect('ok' in r && r.issues.map(i => [i.code, i.path])).toEqual([['possible-secret', p]])
+  }
+  expect(await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')).toBe(before)
+})
+
+test('reply returns non-secret warnings on success', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const pb = { kind: 'pushback' as const, reason: 'r', ops: [], message: 'm', evidence: [{ kind: 'file' as const, ref: 'acme/orders-api/src/x.ts:1' }] }
+  const r = await reply(dir, 'th-1', { text: 'ok', changes: [pb] })
+  expect('ok' in r).toBe(false)
+  expect(r).toMatchObject({ thread: 'th-1', warnings: [{ level: 'warning', code: 'unverifiable' }] })
+})
+
+test('a malformed threads.json is never overwritten', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const file = path.join(dir, 'review/threads.json')
+  await fs.writeFile(file, '{ not json')
+  await expect(postMessage(dir, el, { text: 'more' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(reply(dir, 'th-1', { text: 'x' })).rejects.toThrow(/threads\.json/)
+  expect(await fs.readFile(file, 'utf8')).toBe('{ not json')
+  await fs.writeFile(file, '{"threads":[{"bad":1}],"events":[]}')
+  await expect(postMessage(dir, el, { text: 'more' })).rejects.toBeInstanceOf(ConflictError)
+  expect(await fs.readFile(file, 'utf8')).toBe('{"threads":[{"bad":1}],"events":[]}')
+  expect((await readThreads(dir)).threads).toEqual([])
+})
+
+test('reply attaches changes with ids', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'a', changes: [move, move] })
+  const m = (await readThreads(dir)).threads[0]!.messages.at(-1)!
+  expect(m.changes!.map(c => c.id)).toEqual(['ch-1', 'ch-2'])
+})
+
+test('stage reply without final keeps the event pending; with final answers it', async () => {
+  await postStageEvent(dir, 'threats')
+  const r = await reply(dir, 'e-1', { text: 'working' })
+  expect(r).toEqual({ thread: 'th-1', message: 'm-1' })
+  let f = await readThreads(dir)
+  expect(f.threads[0]!.target).toEqual({ type: 'stage', stage: 'threats' })
+  expect(pendingItems(f).stages).toHaveLength(1)
+  await reply(dir, 'e-1', { text: 'done', final: true })
+  f = await readThreads(dir)
+  expect(f.threads).toHaveLength(1)
+  expect(f.events[0]!.answeredBy).toBe('m-2')
+  expect(pendingItems(f).stages).toEqual([])
+})
+
+test('reply and markPickedUp work in the done stage but not while drafting', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await postStageEvent(dir, 'done')
+  await expect(postMessage(dir, el, { text: 'more' })).rejects.toBeInstanceOf(ConflictError)
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  await reply(dir, 'e-1', { text: 'bye', final: true })
+  await writeDraft(false)
+  await expect(reply(dir, 'th-1', { text: 'x' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(markPickedUp(dir, { threads: [], stages: [] })).rejects.toBeInstanceOf(ConflictError)
+})
+
+test('decideChange accept updates model.yaml and logs an event', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'a', changes: [move] })
+  expect(await decideChange(dir, 'ch-1', { decision: 'accept' }, at(9))).toEqual({ ok: true })
+  const m = await loadModel(dir)
+  expect(m.ok && m.model.elements.find(e => e.id === 'orders-fn')!.boundary).toBe('vpc')
+  const msgs = (await readThreads(dir)).threads[0]!.messages
+  expect(msgs.at(-1)).toMatchObject({ author: 'event', text: 'Change accepted' })
+  expect(msgs[1]!.changes![0]!.decision).toEqual({ decision: 'accept', at: at(9).toISOString() })
+  await expect(decideChange(dir, 'ch-1', { decision: 'reject' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(decideChange(dir, 'ch-7', { decision: 'reject' })).rejects.toBeInstanceOf(NotFoundError)
+})
+
+test('decideChange reject records without touching the model', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'a', changes: [move] })
+  const before = await fs.readFile(path.join(dir, 'model.yaml'), 'utf8')
+  await decideChange(dir, 'ch-1', { decision: 'reject' })
+  expect(await fs.readFile(path.join(dir, 'model.yaml'), 'utf8')).toBe(before)
+  expect((await readThreads(dir)).threads[0]!.messages[1]!.changes![0]!.decision!.decision).toBe('reject')
+})
+
+test('a change that no longer applies becomes stale and is pending until the next reply', async () => {
+  const r = await loadModel(dir)
+  if (!r.ok) throw new Error('fixture')
+  r.model.elements.push({ ...r.model.elements.find(e => e.id === 'orders-fn')!, id: 'tmp-el' })
+  await saveModel(dir, r.model)
+  await postMessage(dir, el, { text: 'q' })
+  const remove = { kind: 'change' as const, reason: 'r', ops: [{ op: 'remove' as const, entity: 'element' as const, id: 'tmp-el' }] }
+  const rename = { kind: 'change' as const, reason: 'r', ops: [{ op: 'update' as const, entity: 'element' as const, id: 'tmp-el', set: { name: 'X' } }] }
+  expect(await reply(dir, 'th-1', { text: 'a', changes: [remove] })).toHaveProperty('message')
+  await postToThread(dir, 'th-1', { text: 'also' })
+  expect(await reply(dir, 'th-1', { text: 'b', changes: [rename] })).toHaveProperty('message')
+  expect(await decideChange(dir, 'ch-1', { decision: 'accept' })).toEqual({ ok: true })
+  const modelBefore = await fs.readFile(path.join(dir, 'model.yaml'), 'utf8')
+  const s = await decideChange(dir, 'ch-2', { decision: 'accept' })
+  expect(s).toMatchObject({ ok: false, stale: true })
+  expect(await fs.readFile(path.join(dir, 'model.yaml'), 'utf8')).toBe(modelBefore)
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages.at(-1)!.text).toMatch(/^Change no longer applies: /)
+  const stale = pendingItems(f).threads[0]!.pending.find(p => p.type === 'stale')
+  expect(stale).toMatchObject({ type: 'stale', change: 'ch-2', kind: 'change', reason: 'r', ops: rename.ops })
+  const hist = pendingItems(f).threads[0]!.history.map(m => m.id)
+  expect(hist).toContain('m-3')
+  expect(hist).toContain('m-5')
+  expect(pendingItems(f, { newOnly: true }).threads).toHaveLength(1)
+  expect(reviewStatus(f, { drafting: false, modelExists: true })).toMatchObject({ working: 1, queued: 1 })
+  // once the agent has picked the stale change up it is no longer queued, but is still owed an answer
+  await markPickedUp(dir, pendingItems(f, { newOnly: true }))
+  const g = await readThreads(dir)
+  expect(g.threads[0]!.messages.flatMap(m => m.changes ?? []).find(c => c.id === 'ch-2')!.stale!.pickedUpAt).toBeTruthy()
+  expect(pendingItems(g, { newOnly: true })).toEqual({ threads: [], stages: [] })
+  expect(pendingItems(g).threads[0]!.pending.some(p => p.type === 'stale')).toBe(true)
+  expect(reviewStatus(g, { drafting: false, modelExists: true })).toMatchObject({ working: 1, queued: 0 })
+  expect(threadStatus(g.threads[0]!, null)).toBe('replying')
+  await expect(decideChange(dir, 'ch-2', { decision: 'accept' })).rejects.toBeInstanceOf(ConflictError)
+  await reply(dir, 'th-1', { text: 'sorry' })
+  expect(pendingItems(await readThreads(dir)).threads).toEqual([])
+})
+
+const pushback = {
+  kind: 'pushback' as const, reason: 'r', message: 'm', evidence: [{ kind: 'file' as const, ref: 'acme/orders-api/src/orders/handler.ts:1' }],
+  ops: [{ op: 'add' as const, entity: 'flow' as const, value: { id: 'f6', from: 'authorizer-fn', to: 'orders-db', label: 'direct', evidence: [{ kind: 'file', ref: 'acme/orders-api/src/orders/handler.ts:1' }] } }],
+}
+
+test('decideChange override asserts evidence and logs the trimmed reason', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  expect(await reply(dir, 'th-1', { text: 'a', changes: [pushback] })).toHaveProperty('message')
+  expect(await decideChange(dir, 'ch-1', { decision: 'override', reason: '  I know  ' }, at(9))).toEqual({ ok: true })
+  const m = await loadModel(dir)
+  expect(m.ok && m.model.flows.find(x => x.id === 'f6')!.evidence.at(-1)).toMatchObject({ kind: 'asserted', reason: '  I know  ', by: 'user' })
+  expect((await readThreads(dir)).threads[0]!.messages.at(-1)).toMatchObject({ author: 'event', text: 'Override: I know' })
+})
+
+test('override on a change is refused', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'a', changes: [move] })
+  await expect(decideChange(dir, 'ch-1', { decision: 'override', reason: 'x' })).rejects.toBeInstanceOf(ConflictError)
+  expect((await readThreads(dir)).threads[0]!.messages[1]!.changes![0]!.decision).toBeUndefined()
+})
+
+test('triage requires a rationale for accepted', async () => {
+  const r = await triage(dir, { threat: 'T1', status: 'accepted', rationale: '  ' })
+  expect(!r.ok && r.issues[0]!.code).toBe('rationale-required')
+  expect((await readThreads(dir)).threads).toEqual([])
+  await expect(triage(dir, { threat: 'T99', status: 'mitigate' })).rejects.toBeInstanceOf(NotFoundError)
+  expect(await triage(dir, { threat: 'T1', status: 'accepted', rationale: 'low risk' })).toEqual({ ok: true })
+  const m = await loadModel(dir)
+  const t = m.ok && m.model.threats.find(x => x.id === 'T1')!
+  expect(t && [t.status, t.rationale]).toEqual(['accepted', 'low risk'])
+  const msg = (await readThreads(dir)).threads[0]!.messages[0]!
+  expect(msg).toMatchObject({ author: 'event', text: 'You marked this Accepted: low risk' })
+  expect(msg.notify).toBeUndefined()
+})
+
+test('triage in the mitigations stage notifies the agent; in threats it does not', async () => {
+  await postStageEvent(dir, 'threats')
+  await triage(dir, { threat: 'T1', status: 'mitigate' })
+  expect((await readThreads(dir)).threads[0]!.messages[0]!.notify).toBeUndefined()
+  await postStageEvent(dir, 'mitigations')
+  await triage(dir, { threat: 'T1', status: 'accepted', rationale: 'fine' })
+  const msgs = (await readThreads(dir)).threads[0]!.messages
+  expect(msgs[1]).toMatchObject({ text: 'You marked this Accepted: fine', notify: true })
+  expect(pendingItems(await readThreads(dir)).threads[0]!.pending).toEqual([{ type: 'triage', id: 'm-2', text: 'You marked this Accepted: fine' }])
+  await triage(dir, { threat: 'T1', status: 'not-applicable', rationale: 'n/a' })
+  expect((await readThreads(dir)).threads[0]!.messages[2]!.notify).toBeUndefined()
+})
+
+test('threadStatus of a threat thread follows the threat status', async () => {
+  await postMessage(dir, T, { text: 'q' })
+  const f = await readThreads(dir)
+  const m = await loadModel(dir)
+  if (!m.ok) throw new Error('fixture')
+  expect(threadStatus(f.threads[0]!, m.model)).toBe('queued')
+  m.model.threats.find(x => x.id === 'T1')!.status = 'accepted'
+  expect(threadStatus(f.threads[0]!, m.model)).toBe('queued') // a pending question is not hidden by triage
+  expect(isThreadResolved(f.threads[0]!, m.model)).toBe(true)
+  await markPickedUp(dir, pendingItems(f))
+  const g = await readThreads(dir)
+  m.model.threats.find(x => x.id === 'T1')!.status = 'open'
+  expect(threadStatus(g.threads[0]!, m.model)).toBe('replying')
+  await reply(dir, 'th-1', { text: 'a' })
+  const answered = (await readThreads(dir)).threads[0]!
+  expect(threadStatus(answered, m.model)).toBe('idle')
+  m.model.threats.find(x => x.id === 'T1')!.status = 'accepted'
+  expect(threadStatus(answered, m.model)).toBe('resolved')
+})
+
+test('threadStatus of an item thread follows its resolved flag', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await setResolved(dir, 'th-1', true)
+  expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('queued') // the unanswered question still shows
+  await reply(dir, 'th-1', { text: 'a' })
+  expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('resolved')
+})
+
+test('reviewStatus counts working items and exposes pendingStage', async () => {
+  const base = { drafting: false, modelExists: true }
+  expect(reviewStatus(await readThreads(dir), base)).toEqual({ stage: 'model', status: 'awaiting-user', working: 0, queued: 0 })
+  await postMessage(dir, el, { text: 'q' })
+  await postStageEvent(dir, 'threats', at(4))
+  expect(reviewStatus(await readThreads(dir), base)).toEqual({
+    stage: 'threats', status: 'agent-working', working: 2, queued: 2, pendingStage: { toStage: 'threats', since: at(4).toISOString() },
+  })
+  expect(reviewStatus(await readThreads(dir), { drafting: true, modelExists: true }).status).toBe('drafting')
+  const picked = pendingItems(await readThreads(dir))
+  await markPickedUp(dir, picked)
+  expect(reviewStatus(await readThreads(dir), base)).toMatchObject({ working: 2, queued: 0 })
+})

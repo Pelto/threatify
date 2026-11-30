@@ -4,7 +4,7 @@ import type { Model } from '@core/model/schema.js'
 import type { Selection } from '../useWorkspace.js'
 import { EvidenceList } from './EvidenceList.js'
 
-/** A titled block in the side panel; Tasks 13-14 add more of these next to the Inspector. */
+/** A titled block in the side panel. */
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="section">

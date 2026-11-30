@@ -76,12 +76,12 @@ export function DraftFeed({ draft, drafting, model, onSelect }: DraftFeedProps) 
   )
 }
 
-/** Shown once the draft is done and before the first review round. */
+/** Shown once the draft is done and before the first review message. */
 export function DraftReady() {
   return (
     <div className="draft-ready" role="status">
       <strong>The draft model is ready for your feedback.</strong>
-      <p>Check the diagram for anything wrong or missing. Click an item or the canvas to pin a comment, then use <b>Send to agent</b>. If it all looks right, go on to Threats.</p>
+      <p>Check the diagram for anything wrong or missing. Select an item, or click the canvas, to start a thread about it. If it all looks right, go on to Threats.</p>
     </div>
   )
 }
