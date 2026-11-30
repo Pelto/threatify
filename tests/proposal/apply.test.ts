@@ -1,7 +1,7 @@
 import { beforeAll, expect, test } from 'vitest'
 import { loadModel } from '../../src/model/io.js'
 import type { Model } from '../../src/model/schema.js'
-import { applyDecisions } from '../../src/proposal/apply.js'
+import { applyDecisions, applyItem } from '../../src/proposal/apply.js'
 import { ProposalSchema, type Proposal } from '../../src/proposal/schema.js'
 
 let base: Model
@@ -120,4 +120,29 @@ test('pre-existing integrity errors are not blamed on an item', () => {
   broken.flows.find(f => f.id === 'f4')!.to = 'nope'
   const r = applyDecisions(broken, move, [{ item: 'i1', decision: 'accept' }], AT)
   expect(r.ok).toBe(true)
+})
+
+const change = move.items[0]!
+const pushback = flowItem('pushback').items[0]!
+
+test('applyItem accept applies the ops without mutating the input', () => {
+  const before = structuredClone(base)
+  const r = applyItem(base, change, { decision: 'accept' }, AT)
+  expect(r.ok && r.model.elements.find(e => e.id === 'orders-fn')!.boundary).toBe('vpc')
+  expect(base).toEqual(before)
+})
+
+test('applyItem reject leaves the model unchanged', () => {
+  const r = applyItem(base, change, { decision: 'reject' }, AT)
+  expect(r.ok && r.model).toEqual(base)
+})
+
+test('applyItem override on a change is bad-decision', () => {
+  const r = applyItem(base, change, { decision: 'override', reason: 'x' }, AT)
+  expect(!r.ok && r.issues.map(i => i.code)).toEqual(['bad-decision'])
+})
+
+test('applyItem override on a pushback appends asserted evidence with the reason', () => {
+  const r = applyItem(base, pushback, { decision: 'override', reason: 'I know' }, AT, 'ch-1')
+  expect(r.ok && r.model.flows.find(f => f.id === 'f6')!.evidence.at(-1)).toEqual({ kind: 'asserted', reason: 'I know', by: 'user', at: AT })
 })

@@ -21,24 +21,34 @@ const RemoveOp = z.strictObject({ op: z.literal('remove'), entity: EntityKindSch
 export const OpSchema = z.union([AddOp, UpdateOp, UpdateScopeOp, RemoveOp])
 export type Op = z.infer<typeof OpSchema>
 
+/** The fields a change item and a proposal item share. */
+export const changeItemFields = {
+  kind: z.enum(['change', 'pushback']),
+  reason: nonEmpty,
+  ops: z.array(OpSchema),
+  message: z.string().optional(),
+  evidence: z.array(EvidenceSchema).optional(),
+}
+
+type PushbackShape = { kind: 'change' | 'pushback'; message?: string | undefined; evidence?: unknown[] | undefined }
+
+/** A pushback must explain itself and carry evidence. Shared by every item schema (zod forbids `.omit` on refined objects). */
+export const pushbackRules = (item: PushbackShape, ctx: z.RefinementCtx): void => {
+  if (item.kind !== 'pushback') return
+  if (!item.message) ctx.addIssue({ code: 'custom', path: ['message'], message: 'a pushback requires a message' })
+  if (!item.evidence?.length) {
+    ctx.addIssue({ code: 'custom', path: ['evidence'], message: 'a pushback requires at least one evidence entry' })
+  }
+}
+
 export const ProposalItemSchema = z
-  .strictObject({
-    id: nonEmpty,
-    kind: z.enum(['change', 'pushback']),
-    reason: nonEmpty,
-    comment: z.string().optional(),
-    ops: z.array(OpSchema),
-    message: z.string().optional(),
-    evidence: z.array(EvidenceSchema).optional(),
-  })
-  .superRefine((item, ctx) => {
-    if (item.kind !== 'pushback') return
-    if (!item.message) ctx.addIssue({ code: 'custom', path: ['message'], message: 'a pushback requires a message' })
-    if (!item.evidence?.length) {
-      ctx.addIssue({ code: 'custom', path: ['evidence'], message: 'a pushback requires at least one evidence entry' })
-    }
-  })
+  .strictObject({ id: nonEmpty, comment: z.string().optional(), ...changeItemFields })
+  .superRefine(pushbackRules)
 export type ProposalItem = z.infer<typeof ProposalItemSchema>
+
+/** A proposal item without id and comment: what the agent attaches to a thread reply. */
+export const ChangeItemSchema = z.strictObject(changeItemFields).superRefine(pushbackRules)
+export type ChangeItem = z.infer<typeof ChangeItemSchema>
 
 export const ProposalSchema = z.strictObject({
   round: z.number().int().min(1),

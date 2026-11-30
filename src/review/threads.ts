@@ -1,7 +1,12 @@
 import path from 'node:path'
 import { z } from 'zod'
-import { EvidenceSchema } from '../model/schema.js'
-import { OpSchema } from '../proposal/schema.js'
+import { looksLikeSecret } from '../model/evidence.js'
+import type { Issue } from '../model/issues.js'
+import { loadModel, serializeModel } from '../model/io.js'
+import type { Model } from '../model/schema.js'
+import { checkChanges } from '../model/validate.js'
+import { applyItem } from '../proposal/apply.js'
+import { ChangeItemSchema, changeItemFields, pushbackRules, type ChangeItem } from '../proposal/schema.js'
 import {
   ConflictError,
   isDrafting,
@@ -33,29 +38,14 @@ const DecisionSchema = z.strictObject({
 })
 export type Decision = z.infer<typeof DecisionSchema>
 
-/** A proposal item minus its id and comment: what the agent attaches to a reply. */
-export const ChangeItemSchema = z.strictObject({
-  kind: z.enum(['change', 'pushback']),
-  reason: nonEmpty,
-  ops: z.array(OpSchema),
-  message: z.string().optional(),
-  evidence: z.array(EvidenceSchema).optional(),
-})
-export type ChangeItem = z.infer<typeof ChangeItemSchema>
-
-const pushbackRules = (item: ChangeItem, ctx: z.RefinementCtx) => {
-  if (item.kind !== 'pushback') return
-  if (!item.message) ctx.addIssue({ code: 'custom', path: ['message'], message: 'a pushback requires a message' })
-  if (!item.evidence?.length) {
-    ctx.addIssue({ code: 'custom', path: ['evidence'], message: 'a pushback requires at least one evidence entry' })
-  }
-}
-
-const ChangeSchema = ChangeItemSchema.extend({
-  id: nonEmpty,
-  decision: DecisionSchema.optional(),
-  stale: z.strictObject({ error: z.string(), at: nonEmpty, answeredBy: z.string().optional() }).optional(),
-}).superRefine(pushbackRules)
+const ChangeSchema = z
+  .strictObject({
+    ...changeItemFields,
+    id: nonEmpty,
+    decision: DecisionSchema.optional(),
+    stale: z.strictObject({ error: z.string(), at: nonEmpty, answeredBy: z.string().optional() }).optional(),
+  })
+  .superRefine(pushbackRules)
 export type Change = ChangeItem & {
   id: string
   decision?: Decision
@@ -146,13 +136,20 @@ export function nextId(prefix: string, ids: Iterable<string>): string {
 
 const allMessageIds = (f: ThreadsFile) => f.threads.flatMap(t => t.messages.map(m => m.id))
 
-async function mutate<T>(folder: string, fn: (f: ThreadsFile) => T): Promise<T> {
+type MutateOpts<T> = {
+  /** Agent-side operations keep working once the review is done, so the agent can answer the done event. */
+  agent?: boolean
+  /** Return false to leave threads.json untouched (default: always write). */
+  write?: (result: T) => boolean
+}
+
+async function mutate<T>(folder: string, fn: (f: ThreadsFile) => T | Promise<T>, opts: MutateOpts<T> = {}): Promise<T> {
   return withReviewLock(folder, async () => {
     if (isDrafting(await readDraft(folder), [])) throw new ConflictError('the first draft is not finished; review has not started')
     const f = await readThreads(folder)
-    if (currentStage(f) === 'done') throw new ConflictError('the review is done')
-    const result = fn(f)
-    await writeFileAtomic(threadsFile(folder), JSON.stringify(f, null, 2) + '\n')
+    if (!opts.agent && currentStage(f) === 'done') throw new ConflictError('the review is done')
+    const result = await fn(f)
+    if (opts.write?.(result) !== false) await writeFileAtomic(threadsFile(folder), JSON.stringify(f, null, 2) + '\n')
     return result
   })
 }
@@ -235,4 +232,242 @@ export function postStageEvent(folder: string, toStage: Stage, now: Date = new D
     f.events.push(event)
     return event
   })
+}
+
+// ---- agent side -------------------------------------------------------------
+
+export type PendingThread = {
+  thread: string
+  target: ThreadTarget
+  history: Message[]
+  pending: (
+    | { type: 'message'; id: string; text: string; explain: boolean }
+    | { type: 'stale'; change: string; error: string }
+    | { type: 'triage'; id: string; text: string }
+  )[]
+}
+export type PendingStage = { event: string; toStage: Stage }
+export type Pending = { threads: PendingThread[]; stages: PendingStage[] }
+
+/** A user message or a notify event the agent has not answered yet. */
+const isAskedOfAgent = (m: Message): boolean => !m.answeredBy && (m.author === 'user' || (m.author === 'event' && m.notify === true))
+
+/** What the agent still owes an answer to. `newOnly` drops items it has already picked up (stale changes always count). */
+export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): Pending {
+  const fresh = (x: { pickedUpAt?: string | undefined }) => !opts.newOnly || !x.pickedUpAt
+  const threads: PendingThread[] = []
+  for (const t of f.threads) {
+    const pending: PendingThread['pending'] = []
+    let first = Infinity
+    for (const [n, m] of t.messages.entries()) {
+      if (isAskedOfAgent(m) && fresh(m)) {
+        pending.push(
+          m.author === 'user'
+            ? { type: 'message', id: m.id, text: m.text, explain: m.explain === true }
+            : { type: 'triage', id: m.id, text: m.text },
+        )
+        first = Math.min(first, n)
+      }
+      for (const c of m.changes ?? []) {
+        if (c.stale && !c.stale.answeredBy) {
+          pending.push({ type: 'stale', change: c.id, error: c.stale.error })
+          first = Math.min(first, n)
+        }
+      }
+    }
+    if (pending.length) threads.push({ thread: t.id, target: t.target, history: t.messages.slice(0, first), pending })
+  }
+  const stages = f.events
+    .filter(e => !e.answeredBy && !e.superseded && fresh(e))
+    .map(e => ({ event: e.id, toStage: e.toStage }))
+  return { threads, stages }
+}
+
+/** Stamps `pickedUpAt` on the messages and stage events in `items`. */
+export function markPickedUp(folder: string, items: Pending, now: Date = new Date()): Promise<void> {
+  const messageIds = new Set(items.threads.flatMap(t => t.pending.flatMap(p => (p.type === 'stale' ? [] : [p.id]))))
+  const eventIds = new Set(items.stages.map(s => s.event))
+  const at = now.toISOString()
+  return mutate(
+    folder,
+    f => {
+      for (const m of f.threads.flatMap(t => t.messages)) if (messageIds.has(m.id) && !m.pickedUpAt) m.pickedUpAt = at
+      for (const e of f.events) if (eventIds.has(e.id) && !e.pickedUpAt) e.pickedUpAt = at
+    },
+    { agent: true },
+  )
+}
+
+const MAX_REPLY = 20_000
+const issue = (code: string, p: string, message: string): Issue => ({ level: 'error', code, path: p, message })
+
+function findOrCreateThread(f: ThreadsFile, target: ThreadTarget): Thread {
+  let thread = f.threads.find(t => sameTarget(t.target, target))
+  if (!thread) {
+    thread = { id: nextId('th', f.threads.map(t => t.id)), target, resolved: false, messages: [] }
+    f.threads.push(thread)
+  }
+  return thread
+}
+
+const appendEvent = (f: ThreadsFile, thread: Thread, text: string, at: string, notify = false): Message => {
+  const m: Message = { id: nextId('m', allMessageIds(f)), author: 'event', at, text, ...(notify ? { notify: true } : {}) }
+  thread.messages.push(m)
+  return m
+}
+
+/** The agent answers a thread (`th-N`) or a stage event (`e-N`), optionally proposing changes. Nothing is written on invalid input. */
+export function reply(
+  folder: string,
+  to: string,
+  input: { text: string; changes?: ChangeItem[]; final?: boolean },
+  now: Date = new Date(),
+): Promise<{ thread: string; message: string } | { ok: false; issues: Issue[] }> {
+  return mutate(
+    folder,
+    async f => {
+      const thread = to.startsWith('e-') ? undefined : f.threads.find(t => t.id === to)
+      const event = to.startsWith('e-') ? f.events.find(e => e.id === to) : undefined
+      if (!thread && !event) throw new NotFoundError(`${to} does not exist`)
+
+      const issues: Issue[] = []
+      const text = input.text.trim()
+      if (!text) issues.push(issue('reply-empty', 'text', 'reply text is empty'))
+      else if (text.length > MAX_REPLY) issues.push(issue('reply-too-long', 'text', `reply text is over ${MAX_REPLY} characters`))
+      else if (looksLikeSecret(text)) issues.push(issue('possible-secret', 'text', 'reply looks like it contains a secret; replace it with «redacted»'))
+      const changes: ChangeItem[] = []
+      for (const [n, c] of (input.changes ?? []).entries()) {
+        const p = ChangeItemSchema.safeParse(c)
+        if (p.success) changes.push(p.data)
+        else issues.push(...p.error.issues.map(i => issue('schema', ['changes', n, ...i.path].join('.'), i.message)))
+      }
+      if (issues.length === 0 && changes.length) {
+        const loaded = await loadModel(folder)
+        if (!loaded.ok) throw new ConflictError('model.yaml cannot be loaded')
+        issues.push(...(await checkChanges(folder, loaded.model, changes)))
+      }
+      if (issues.some(i => i.level === 'error')) return { ok: false as const, issues }
+
+      const target = thread ? thread : findOrCreateThread(f, { type: 'stage', stage: event!.toStage })
+      const changeIds = new Set(f.threads.flatMap(t => t.messages.flatMap(m => (m.changes ?? []).map(c => c.id))))
+      const stamped: Change[] = changes.map(c => {
+        const id = nextId('ch', changeIds)
+        changeIds.add(id)
+        return { ...c, id }
+      })
+      const message: Message = {
+        id: nextId('m', allMessageIds(f)),
+        author: 'agent',
+        at: now.toISOString(),
+        text,
+        ...(stamped.length ? { changes: stamped } : {}),
+      }
+      if (thread) {
+        for (const m of thread.messages) {
+          if (isAskedOfAgent(m)) m.answeredBy = message.id
+          for (const c of m.changes ?? []) if (c.stale && !c.stale.answeredBy) c.stale.answeredBy = message.id
+        }
+      } else if (input.final) event!.answeredBy = message.id
+      target.messages.push(message)
+      return { thread: target.id, message: message.id }
+    },
+    { agent: true, write: r => !('ok' in r) },
+  )
+}
+
+type ChangeDecision = { decision: 'accept' | 'reject' | 'override'; reason?: string }
+
+/** Records the user's decision on a proposed change; accept/override apply it to model.yaml in the same lock. */
+export function decideChange(
+  folder: string,
+  changeId: string,
+  d: ChangeDecision,
+  now: Date = new Date(),
+): Promise<{ ok: true } | { ok: false; stale: true; issues: Issue[] }> {
+  const at = now.toISOString()
+  return mutate(folder, async f => {
+    const thread = f.threads.find(t => t.messages.some(m => m.changes?.some(c => c.id === changeId)))
+    const change = thread?.messages.flatMap(m => m.changes ?? []).find(c => c.id === changeId)
+    if (!thread || !change) throw new NotFoundError(`change ${changeId} does not exist`)
+    if (change.decision) throw new ConflictError(`change ${changeId} is already decided`)
+    if (change.stale) throw new ConflictError(`change ${changeId} no longer applies`)
+
+    const loaded = await loadModel(folder)
+    if (!loaded.ok) throw new ConflictError('model.yaml cannot be loaded')
+    const r = applyItem(loaded.model, change, d, at, changeId)
+    if (!r.ok) {
+      if (r.issues[0]?.code === 'bad-decision') throw new ConflictError(r.issues[0].message)
+      const error = r.issues[0]!.message
+      change.stale = { error, at }
+      appendEvent(f, thread, `Change no longer applies: ${error}`, at)
+      return { ok: false as const, stale: true as const, issues: r.issues }
+    }
+    if (r.model !== loaded.model) await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(r.model))
+    change.decision = { decision: d.decision, ...(d.reason ? { reason: d.reason } : {}), at }
+    if (d.decision === 'accept') appendEvent(f, thread, 'Change accepted', at)
+    else if (d.decision === 'override') appendEvent(f, thread, `Override: ${d.reason}`, at)
+    return { ok: true as const }
+  })
+}
+
+const TRIAGE_LABEL = { mitigate: 'Mitigate', accepted: 'Accepted', 'not-applicable': 'Not applicable' } as const
+
+/** The user triages a threat: status and rationale go to model.yaml, an event to the threat's thread. */
+export function triage(
+  folder: string,
+  input: { threat: string; status: 'mitigate' | 'accepted' | 'not-applicable'; rationale?: string },
+  now: Date = new Date(),
+): Promise<{ ok: true } | { ok: false; issues: Issue[] }> {
+  const at = now.toISOString()
+  return mutate(folder, async f => {
+    const loaded = await loadModel(folder)
+    if (!loaded.ok) throw new ConflictError('model.yaml cannot be loaded')
+    const model = structuredClone(loaded.model)
+    const threat = model.threats.find(t => t.id === input.threat)
+    if (!threat) throw new NotFoundError(`threat ${input.threat} does not exist`)
+    const rationale = input.rationale?.trim()
+    if (input.status !== 'mitigate' && !rationale) {
+      return { ok: false as const, issues: [issue('rationale-required', 'rationale', `a rationale is required to mark a threat ${TRIAGE_LABEL[input.status].toLowerCase()}`)] }
+    }
+    const was = threat.status
+    threat.status = input.status
+    if (rationale) threat.rationale = rationale
+    else delete threat.rationale
+    await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(model))
+
+    const thread = findOrCreateThread(f, { type: 'threat', id: threat.id })
+    const notify = currentStage(f) === 'mitigations' && (was === 'mitigate') !== (input.status === 'mitigate')
+    appendEvent(f, thread, `You marked this ${TRIAGE_LABEL[input.status]}${rationale ? `: ${rationale}` : ''}`, at, notify)
+    return { ok: true as const }
+  }, { write: r => r.ok })
+}
+
+export type ThreadStatus = 'idle' | 'queued' | 'replying' | 'resolved'
+
+export function threadStatus(t: Thread, model: Model | null): ThreadStatus {
+  if (t.target.type === 'threat') {
+    const threat = model?.threats.find(x => x.id === (t.target as { id: string }).id)
+    if (threat) return threat.status !== 'open' ? 'resolved' : queueState(t)
+  }
+  return t.resolved ? 'resolved' : queueState(t)
+}
+
+function queueState(t: Thread): 'idle' | 'queued' | 'replying' {
+  const asked = t.messages.filter(isAskedOfAgent)
+  const stale = t.messages.some(m => m.changes?.some(c => c.stale && !c.stale.answeredBy))
+  if (asked.length === 0 && !stale) return 'idle'
+  return asked.some(m => m.pickedUpAt) ? 'replying' : 'queued'
+}
+
+export function reviewStatus(
+  f: ThreadsFile,
+  opts: { drafting: boolean; modelExists: boolean },
+): { stage: Stage; status: 'drafting' | 'agent-working' | 'awaiting-user'; working: number; pendingStage?: { toStage: Stage; since: string } } {
+  const pending = pendingItems(f)
+  const working = pending.threads.length + pending.stages.length
+  const stage = currentStage(f)
+  const status = opts.drafting || !opts.modelExists ? 'drafting' : working > 0 ? 'agent-working' : 'awaiting-user'
+  const last = pending.stages.at(-1)
+  const event = last && f.events.find(e => e.id === last.event)
+  return { stage, status, working, ...(event ? { pendingStage: { toStage: event.toStage, since: event.at } } : {}) }
 }
