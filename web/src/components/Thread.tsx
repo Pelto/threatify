@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Model } from '@core/model/schema.js'
 import { EXPLAIN_TEXT, isAskedOfAgent, threadStatus } from '@core/review/threadModel.js'
 import type { Change, Message, Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
@@ -25,9 +25,13 @@ function ChangeItem({ change, model, readOnly, actions }: Shared & { change: Cha
   const [reason, setReason] = useState('')
   const pushback = change.kind === 'pushback'
   const open = !change.decision && !change.stale
-  const preview = open ? { onMouseEnter: () => actions.setPreview(change), onMouseLeave: () => actions.setPreview(null), onFocus: () => actions.setPreview(change), onBlur: () => actions.setPreview(null) } : {}
+  // a change that stops being open (decided, stale) never gets a mouseleave/blur, so drop its preview here
+  useEffect(() => {
+    if (!open && actions.preview?.id === change.id) actions.setPreview(null)
+  }, [open, actions.preview, change.id])
+  const previewHandlers = open ? { onMouseEnter: () => actions.setPreview(change), onMouseLeave: () => actions.setPreview(null), onFocus: () => actions.setPreview(change), onBlur: () => actions.setPreview(null) } : {}
   return (
-    <div className={`thread-change ${change.kind}`} data-change={change.id} {...preview}>
+    <div className={`thread-change ${change.kind}`} data-change={change.id} {...previewHandlers}>
       <div><strong>{pushback ? 'Pushback' : 'Change'}</strong> {change.reason}</div>
       {change.ops.map((op, n) => {
         const l = opLine(op, model)
@@ -121,7 +125,7 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
           aria-label="Reply"
           placeholder="Write a message (Enter to send, Shift+Enter for a new line)"
           value={text}
-          disabled={posting}
+          readOnly={posting}
           onChange={e => setText(e.target.value)}
           onKeyDown={onKeyDown}
         />

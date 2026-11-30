@@ -55,7 +55,7 @@ describe('Thread', () => {
     const box = screen.getByLabelText('Reply') as HTMLTextAreaElement
     fireEvent.change(box, { target: { value: 'hello' } })
     fireEvent.keyDown(box, { key: 'Enter' })
-    await waitFor(() => expect(box.disabled).toBe(false))
+    await waitFor(() => expect(box.readOnly).toBe(false))
     expect(box.value).toBe('hello')
   })
 
@@ -68,9 +68,9 @@ describe('Thread', () => {
     fireEvent.keyDown(box, { key: 'Enter' })
     fireEvent.keyDown(box, { key: 'Enter' })
     expect(a.post).toHaveBeenCalledTimes(1)
-    expect((box as HTMLTextAreaElement).disabled).toBe(true)
+    expect((box as HTMLTextAreaElement).readOnly).toBe(true)
     done()
-    await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(false))
+    await waitFor(() => expect((box as HTMLTextAreaElement).readOnly).toBe(false))
   })
 
   it('Explain posts the fixed threat text', () => {
@@ -136,6 +136,29 @@ describe('Thread', () => {
     expect(a.setPreview).toHaveBeenCalledWith(c)
     fireEvent.mouseLeave(container.querySelector('.thread-change')!)
     expect(a.setPreview).toHaveBeenLastCalledWith(null)
+  })
+
+  it('clears the preview when the previewed change is decided', () => {
+    const a = actions()
+    const c = change()
+    const decided = { ...c, decision: { decision: 'accept', at: 'x' } } as Change
+    const t = (ch: Change) => thread([msg({ id: 'm-1', author: 'agent', changes: [ch] })])
+    const { rerender } = view(t(c), actions({ preview: c, setPreview: a.setPreview }))
+    expect(a.setPreview).not.toHaveBeenCalled()
+    rerender(<Thread target={target} thread={t(decided)} model={null} actions={actions({ preview: c, setPreview: a.setPreview })} />)
+    expect(a.setPreview).toHaveBeenCalledWith(null)
+  })
+
+  it('keeps focus in the reply box while posting', async () => {
+    const a = actions({ post: vi.fn(() => new Promise<void>(r => setTimeout(r, 10))) })
+    view(undefined, a)
+    const box = screen.getByLabelText('Reply') as HTMLTextAreaElement
+    box.focus()
+    fireEvent.change(box, { target: { value: 'hello' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(document.activeElement).toBe(box)
+    await waitFor(() => expect(box.value).toBe(''))
+    expect(document.activeElement).toBe(box)
   })
 
   it('resolved thread collapses and expands', () => {

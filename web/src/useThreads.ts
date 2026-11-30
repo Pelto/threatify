@@ -48,7 +48,7 @@ export function useThreads(state: AppState | null) {
   }
   const decide = async (change: string, d: { decision: 'accept' | 'reject' | 'override'; reason?: string }) => {
     setError(null)
-    try { await decideChange(change, d) } catch (e) { setError(message(e)) }
+    try { await decideChange(change, d) } catch (e) { setError(message(e)) } finally { setPreview(null) }
   }
   return { forTarget, canvasThreads, orphans, post, resolve, decide, error, preview, setPreview }
 }
