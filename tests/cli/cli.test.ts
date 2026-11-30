@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, expect, test } from 'vitest'
 import { loadModel, saveModel } from '../../src/model/io.js'
-import { decide, submit } from '../../src/review/store.js'
+import { submit } from '../../src/review/store.js'
+import { postMessage, postStageEvent, readThreads } from '../../src/review/threads.js'
 
 const REPO = path.resolve(__dirname, '../..')
 const CLI = path.join(REPO, 'src/cli/index.ts')
@@ -84,23 +85,6 @@ test('render writes README.md and diagram.svg; refuses on errors', async () => {
   expect((await run(dir, 'render', f)).code).toBe(1)
 }, 30000)
 
-test('await-review times out, then returns the pending round repeatedly', async () => {
-  const f = await modelFolder()
-  const t = await run(dir, 'await-review', f, '--timeout', '1')
-  expect(t.code).toBe(2)
-  expect(t.stdout.trim()).toBe('{"status":"timeout"}')
-  const s = await submit(f, { type: 'comments', comments: [{ id: 'c1', target: { type: 'canvas', x: 1, y: 2 }, text: 'hi' }], triage: [] })
-  expect(s.ok).toBe(true)
-  for (let i = 0; i < 2; i++) {
-    const r = await run(dir, 'await-review', f, '--timeout', '5')
-    expect(r.code).toBe(0)
-    const out = JSON.parse(r.stdout)
-    expect(out).toMatchObject({ status: 'submitted', round: 1, stage: 'model', type: 'comments' })
-    expect(out.comments).toHaveLength(1)
-    expect(out.previousDecisions).toBeUndefined()
-  }
-}, 60000)
-
 test('render ignores a malformed pending proposal; validate reports it', async () => {
   const f = await modelFolder()
   await submit(f, { type: 'comments', comments: [], triage: [] })
@@ -109,28 +93,100 @@ test('render ignores a malformed pending proposal; validate reports it', async (
   expect((await run(dir, 'validate', f)).code).toBe(1)
 }, 30000)
 
-test('await-review includes previousDecisions of the prior round', async () => {
+test('await-review times out, prints pending threads and marks them picked up', async () => {
   const f = await modelFolder()
-  await submit(f, { type: 'comments', comments: [], triage: [] })
-  await fs.writeFile(
-    path.join(f, 'review/round-01/proposal.yaml'),
-    `round: 1
-items:
-  - id: i1
-    kind: change
-    reason: r
-    ops:
-      - { op: update, entity: element, id: orders-fn, set: { boundary: vpc } }
-`,
-  )
-  expect(await decide(f, 1, [{ item: 'i1', decision: 'accept' }])).toEqual({ ok: true })
-  expect((await submit(f, { type: 'comments', comments: [], triage: [] })).ok).toBe(true)
+  const t = await run(dir, 'await-review', f, '--timeout', '1')
+  expect(t.code).toBe(2)
+  expect(t.stdout.trim()).toBe('{"status":"timeout"}')
+  await postMessage(f, { type: 'element', id: 'api' }, { text: 'why?' })
+  await postStageEvent(f, 'threats')
   const r = await run(dir, 'await-review', f, '--timeout', '5')
   expect(r.code).toBe(0)
   const out = JSON.parse(r.stdout)
-  const d = JSON.parse(await fs.readFile(path.join(f, 'review/round-01/decisions.json'), 'utf8'))
-  expect(out.round).toBe(2)
-  expect(out.previousDecisions).toEqual(d.decisions)
+  expect(out).toMatchObject({ status: 'pending', stage: 'threats', stages: [{ event: 'e-1', toStage: 'threats' }] })
+  expect(out.threads).toHaveLength(1)
+  expect(out.threads[0]).toMatchObject({ thread: 'th-1', pending: [{ type: 'message', id: 'm-1', text: 'why?' }] })
+  const stored = await readThreads(f)
+  expect(stored.threads[0]!.messages[0]!.pickedUpAt).toBeTruthy()
+  expect(stored.events[0]!.pickedUpAt).toBeTruthy()
+  const again = await run(dir, 'await-review', f, '--new', '--timeout', '0')
+  expect(again.code).toBe(0)
+  expect(again.stdout.trim()).toBe('{"status":"none"}')
+  const plain = await run(dir, 'await-review', f, '--timeout', '0')
+  expect(JSON.parse(plain.stdout).threads[0].pending[0].id).toBe('m-1')
+}, 60000)
+
+test('await-review touches review/.listening', async () => {
+  const f = await modelFolder()
+  expect((await run(dir, 'await-review', f, '--timeout', '0')).code).toBe(0)
+  const file = path.join(f, 'review/.listening')
+  expect((await fs.stat(file)).mtimeMs).toBeGreaterThan(Date.now() - 20000)
+  const old = new Date(Date.now() - 60000)
+  await fs.utimes(file, old, old)
+  await run(dir, 'await-review', f, '--timeout', '0')
+  expect((await fs.stat(file)).mtimeMs).toBeGreaterThan(Date.now() - 20000)
+}, 60000)
+
+test('reply posts markdown from a file and from stdin', async () => {
+  const f = await modelFolder()
+  await postMessage(f, { type: 'element', id: 'api' }, { text: 'why?' })
+  const md = path.join(dir, 'r.md')
+  await fs.writeFile(md, 'Because **reasons**.')
+  const a = await run(dir, 'reply', f, 'th-1', '--file', md)
+  expect(a.code).toBe(0)
+  expect(JSON.parse(a.stdout)).toEqual({ thread: 'th-1', message: 'm-2' })
+  const b = await new Promise<{ code: number; stdout: string }>(resolve => {
+    const p = execFile('npx', ['tsx', CLI, 'reply', f, 'th-1', '--file', '-'], (e, stdout) =>
+      resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0, stdout }),
+    )
+    p.stdin!.end('From stdin.')
+  })
+  expect(b.code).toBe(0)
+  expect(JSON.parse(b.stdout)).toEqual({ thread: 'th-1', message: 'm-3' })
+  const msgs = (await readThreads(f)).threads[0]!.messages
+  expect(msgs.map(m => [m.author, m.text])).toEqual([['user', 'why?'], ['agent', 'Because **reasons**.'], ['agent', 'From stdin.']])
+  expect(msgs[0]!.answeredBy).toBe('m-2')
+  expect((await run(dir, 'reply', f, 'th-9', '--file', md)).code).toBe(1)
+}, 60000)
+
+test('reply with --changes validates ops', async () => {
+  const f = await modelFolder()
+  await postMessage(f, { type: 'element', id: 'api' }, { text: 'move it' })
+  const md = path.join(dir, 'r.md')
+  await fs.writeFile(md, 'Proposing a change.')
+  const bad = path.join(dir, 'bad.yaml')
+  await fs.writeFile(bad, `- kind: change
+  reason: r
+  ops:
+    - { op: update, entity: element, id: nope, set: { boundary: vpc } }
+`)
+  const before = await fs.readFile(path.join(f, 'review/threads.json'), 'utf8')
+  const r = await run(dir, 'reply', f, 'th-1', '--file', md, '--changes', bad)
+  expect(r.code).toBe(1)
+  expect(r.stderr).toContain('id-missing')
+  expect(await fs.readFile(path.join(f, 'review/threads.json'), 'utf8')).toBe(before)
+  const good = path.join(dir, 'good.yaml')
+  await fs.writeFile(good, `- kind: change
+  reason: r
+  ops:
+    - { op: update, entity: element, id: orders-fn, set: { boundary: vpc } }
+`)
+  const ok = await run(dir, 'reply', f, 'th-1', '--file', md, '--changes', good)
+  expect(ok.code).toBe(0)
+  expect((await readThreads(f)).threads[0]!.messages[1]!.changes).toHaveLength(1)
+}, 60000)
+
+test('reply to a stage event needs --final to answer it', async () => {
+  const f = await modelFolder()
+  await postStageEvent(f, 'threats')
+  const md = path.join(dir, 'r.md')
+  await fs.writeFile(md, 'Threats are ready.')
+  expect((await run(dir, 'reply', f, 'e-1', '--file', md)).code).toBe(0)
+  expect((await readThreads(f)).events[0]!.answeredBy).toBeUndefined()
+  expect((await run(dir, 'await-review', f, '--timeout', '0')).stdout).toContain('"stages":[{"event":"e-1"')
+  expect((await run(dir, 'reply', f, 'e-1', '--file', md, '--final')).code).toBe(0)
+  expect((await readThreads(f)).events[0]!.answeredBy).toBeTruthy()
+  expect((await run(dir, 'await-review', f, '--timeout', '0')).stdout.trim()).toBe('{"status":"none"}')
 }, 60000)
 
 test('validate summarises many unverifiable file refs with a hint; --json stays plain', async () => {
