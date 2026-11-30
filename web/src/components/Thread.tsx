@@ -16,6 +16,8 @@ export type ThreadProps = {
   collapsible?: boolean
 }
 
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
 const DECISION_LABEL = { accept: 'Accepted', reject: 'Rejected', override: 'Overridden' } as const
 
 type Shared = { model: Model | null; readOnly: boolean; actions: ThreadProps['actions'] }
@@ -23,12 +25,29 @@ type Shared = { model: Model | null; readOnly: boolean; actions: ThreadProps['ac
 function ChangeItem({ change, model, readOnly, actions }: Shared & { change: Change }) {
   const [overriding, setOverriding] = useState(false)
   const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
+  const [error, setError] = useState<string | null>(null)
   const pushback = change.kind === 'pushback'
   const open = !change.decision && !change.stale
   // a change that stops being open (decided, stale) never gets a mouseleave/blur, so drop its preview here
   useEffect(() => {
     if (!open && actions.preview?.id === change.id) actions.setPreview(null)
   }, [open, actions.preview, change.id])
+  const decide = async (d: { decision: 'accept' | 'reject' | 'override'; reason?: string }) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      await actions.decide(change.id, d)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      inFlight.current = false
+      setBusy(false)
+    }
+  }
   const previewHandlers = open ? { onMouseEnter: () => actions.setPreview(change), onMouseLeave: () => actions.setPreview(null), onFocus: () => actions.setPreview(change), onBlur: () => actions.setPreview(null) } : {}
   return (
     <div className={`thread-change ${change.kind}`} data-change={change.id} {...previewHandlers}>
@@ -45,18 +64,19 @@ function ChangeItem({ change, model, readOnly, actions }: Shared & { change: Cha
       {change.stale && <div role="alert" className="stale"><strong>No longer applies</strong> <span>{change.stale.error}</span></div>}
       {open && !readOnly && (
         <div className="btns">
-          <button type="button" onClick={() => void actions.decide(change.id, { decision: 'accept' })}>{pushback ? 'Agree' : 'Accept'}</button>{' '}
+          <button type="button" disabled={busy} onClick={() => void decide({ decision: 'accept' })}>{pushback ? 'Agree' : 'Accept'}</button>{' '}
           {pushback
             ? <button type="button" aria-pressed={overriding} onClick={() => setOverriding(o => !o)}>Override</button>
-            : <button type="button" onClick={() => void actions.decide(change.id, { decision: 'reject' })}>Reject</button>}
+            : <button type="button" disabled={busy} onClick={() => void decide({ decision: 'reject' })}>Reject</button>}
           {pushback && overriding && (
             <div>
               <input placeholder="Reason for overriding" value={reason} onChange={e => setReason(e.target.value)} />{' '}
-              <button type="button" disabled={!reason.trim()} onClick={() => void actions.decide(change.id, { decision: 'override', reason: reason.trim() })}>Confirm override</button>
+              <button type="button" disabled={busy || !reason.trim()} onClick={() => void decide({ decision: 'override', reason: reason.trim() })}>Confirm override</button>
             </div>
           )}
         </div>
       )}
+      {error && <div role="alert" className="error">{error}</div>}
     </div>
   )
 }
@@ -77,6 +97,7 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
   const [posting, setPosting] = useState(false)
   const busy = useRef(false)
   const [expanded, setExpanded] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const status = thread ? threadStatus(thread, model) : 'idle'
   const messages = thread?.messages ?? []
@@ -94,16 +115,21 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
     if (busy.current || !body.trim()) return
     busy.current = true
     setPosting(true)
+    setError(null)
     try {
       if (thread) await actions.post(target, body, explain, thread.id)
       else await actions.post(target, body, explain)
       if (!explain) setText('')
-    } catch {
-      // the hook reports the error and the reply text stays
+    } catch (e) {
+      setError(errorText(e)) // the reply text stays
     } finally {
       busy.current = false
       setPosting(false)
     }
+  }
+  const resolve = async (resolved: boolean) => {
+    setError(null)
+    try { await actions.resolve(thread!.id, resolved) } catch (e) { setError(errorText(e)) }
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -120,7 +146,7 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
       {messages.map(m => <MessageView key={m.id} m={m} model={model} readOnly={readOnly} actions={actions} />)}
       {status === 'queued' && <div className="thread-status muted">Waiting for the agent</div>}
       {status === 'replying' && <div className="thread-status muted">Agent is replying…</div>}
-      {actions.error && <div role="alert" className="error">{actions.error}</div>}
+      {error && <div role="alert" className="error">{error}</div>}
       {!readOnly && (
         <textarea
           aria-label="Reply"
@@ -133,8 +159,8 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
       )}
       <div className="btns">
         {canExplain && <button type="button" disabled={posting} onClick={() => void send(EXPLAIN_TEXT[itemTarget.type], true)}>Explain</button>}{' '}
-        {canResolve && thread.resolved && <button type="button" onClick={() => void actions.resolve(thread.id, false)}>Reopen</button>}
-        {canResolve && !thread.resolved && <button type="button" onClick={() => void actions.resolve(thread.id, true)}>Resolve</button>}
+        {canResolve && thread.resolved && <button type="button" onClick={() => void resolve(false)}>Reopen</button>}
+        {canResolve && !thread.resolved && <button type="button" onClick={() => void resolve(true)}>Resolve</button>}
       </div>
     </div>
   )

@@ -17,7 +17,7 @@ const change = (c: Partial<Change> = {}): Change => ({ id: 'ch-1', kind: 'change
 const actions = (over: Partial<ReturnType<typeof useThreads>> = {}) =>
   ({
     forTarget: vi.fn(), canvasThreads: [], orphans: [], post: vi.fn(async () => {}), resolve: vi.fn(async () => {}),
-    decide: vi.fn(async () => {}), error: null, preview: null, setPreview: vi.fn(), ...over,
+    decide: vi.fn(async () => {}), preview: null, setPreview: vi.fn(), ...over,
   }) as ReturnType<typeof useThreads>
 
 const view = (t: ThreadData | undefined, a = actions(), tg: ThreadTarget = target) =>
@@ -91,11 +91,12 @@ describe('Thread', () => {
     expect(screen.queryByText('Explain')).toBeNull()
   })
 
-  it('accept and reject call decide', () => {
+  it('accept and reject call decide', async () => {
     const a = actions()
     view(thread([msg({ id: 'm-1', author: 'agent', changes: [change()] })]), a)
     fireEvent.click(screen.getByText('Accept'))
     expect(a.decide).toHaveBeenCalledWith('ch-1', { decision: 'accept' })
+    await waitFor(() => expect((screen.getByText('Reject') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByText('Reject'))
     expect(a.decide).toHaveBeenCalledWith('ch-1', { decision: 'reject' })
   })
@@ -174,5 +175,40 @@ describe('Thread', () => {
     unmount()
     view(thread([msg({ id: 'm-1', author: 'user', text: 'hi', pickedUpAt: 'x' })]))
     expect(screen.getByText('Agent is replying…')).toBeTruthy()
+  })
+
+  it('a decide failure shows only under its own thread', async () => {
+    const a = actions({ decide: vi.fn(async () => { throw new Error('already decided') }) })
+    const c = change()
+    render(
+      <>
+        <div data-testid="one"><Thread target={target} thread={thread([msg({ id: 'm-1', author: 'agent', changes: [c] })])} model={null} actions={a} /></div>
+        <div data-testid="two"><Thread target={{ type: 'flow', id: 'f' }} thread={thread([], { id: 'th-2', target: { type: 'flow', id: 'f' } })} model={null} actions={a} /></div>
+      </>,
+    )
+    fireEvent.click(screen.getByText('Accept'))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('already decided'))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByTestId('two').querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('double-clicking Accept decides once', async () => {
+    let finish!: () => void
+    const a = actions({ decide: vi.fn(() => new Promise<void>(r => { finish = r })) })
+    view(thread([msg({ id: 'm-1', author: 'agent', changes: [change()] })]), a)
+    const btn = screen.getByText('Accept') as HTMLButtonElement
+    fireEvent.click(btn)
+    fireEvent.click(btn)
+    expect(a.decide).toHaveBeenCalledTimes(1)
+    expect(btn.disabled).toBe(true)
+    finish()
+    await waitFor(() => expect(btn.disabled).toBe(false))
+  })
+
+  it('a resolve failure shows in that thread', async () => {
+    const a = actions({ resolve: vi.fn(async () => { throw new Error('locked') }) })
+    view(thread([msg({ id: 'm-1', author: 'user', text: 'hi' })]), a)
+    fireEvent.click(screen.getByText('Resolve'))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('locked'))
   })
 })

@@ -9,8 +9,9 @@ const api = vi.hoisted(() => ({
   resolveThread: vi.fn(async () => ({})),
   decideChange: vi.fn(async () => ({})),
 }))
-vi.mock('../../web/src/api.js', () => ({ ...api, ApiError: class extends Error {} }))
+vi.mock('../../web/src/api.js', () => ({ ...api, ApiError: class extends Error { constructor(readonly status = 0, m = '', readonly issues: unknown[] = []) { super(m) } } }))
 
+import { ApiError } from '../../web/src/api.js'
 import { useThreads } from '../../web/src/useThreads.js'
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
@@ -54,5 +55,13 @@ describe('useThreads', () => {
     await act(() => r.current.post(canvas, 'c'))
     expect(api.postThread).toHaveBeenLastCalledWith({ target: canvas, text: 'c' })
     expect(api.postMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('a stale decide (422 with issues) is a normal outcome, other failures rethrow', async () => {
+    const r = hook([])
+    api.decideChange.mockRejectedValueOnce(new ApiError(422, 'gone', [{ level: 'error', code: 'x', path: '', message: 'gone' }]) as never)
+    await act(() => r.current.decide('ch-1', { decision: 'accept' }))
+    api.decideChange.mockRejectedValueOnce(new ApiError(409, 'already decided') as never)
+    await expect(act(() => r.current.decide('ch-1', { decision: 'accept' }))).rejects.toThrow('already decided')
   })
 })

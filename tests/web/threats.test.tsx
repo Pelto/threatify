@@ -16,7 +16,7 @@ vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn() } })
 const threads = (over: Partial<ReturnType<typeof useThreads>> = {}) =>
   ({
     forTarget: vi.fn(), canvasThreads: [], orphans: [], post: vi.fn(async () => {}), resolve: vi.fn(async () => {}),
-    decide: vi.fn(async () => {}), error: null, preview: null, setPreview: vi.fn(), ...over,
+    decide: vi.fn(async () => {}), preview: null, setPreview: vi.fn(), ...over,
   }) as ReturnType<typeof useThreads>
 
 afterEach(cleanup)

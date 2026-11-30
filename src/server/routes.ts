@@ -109,7 +109,7 @@ export async function handleApi(folder: string, req: IncomingMessage, res: Serve
       const body = ChangeDecisionBody.safeParse(await readJson(req))
       if (!body.success) return badBody(res, body.error)
       const r = await decideChange(folder, decodeURIComponent(change[1]!), body.data)
-      return r.ok ? send(res, 200, {}) : send(res, 422, { issues: r.issues, stale: true })
+      return r.ok ? send(res, 200, {}) : send(res, 422, { issues: r.issues, stale: true, error: r.issues[0]?.message ?? 'change no longer applies' })
     }
     if (pathname === '/api/triage' && method === 'POST') {
       const body = TriageBody.safeParse(await readJson(req))
