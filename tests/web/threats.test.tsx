@@ -2,14 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { useStageView } from '../../web/src/useStageView.js'
-import { draftKey } from '../../web/src/useComments.js'
 import { loadModel } from '../../src/model/io.js'
 import { ThreatsTab } from '../../web/src/components/ThreatsTab.js'
 import { MitigationsTab } from '../../web/src/components/MitigationsTab.js'
 import { StageBar } from '../../web/src/components/StageBar.js'
 import { EvidenceList } from '../../web/src/components/EvidenceList.js'
 import { AgentWorking } from '../../web/src/components/AgentWorking.js'
-import { agentWork } from '../../web/src/agentWork.js'
+import { agentWork, reviewCounts, threatsGate } from '../../web/src/agentWork.js'
 import type { useThreads } from '../../web/src/useThreads.js'
 
 vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn() } }))
@@ -175,105 +174,147 @@ describe('EvidenceList', () => {
   })
 })
 
+const bar = { working: 0, listeningAt: null as string | null, gate: { threatsDone: true }, unresolved: 0, undecided: 0 }
+const msg = (id: string, over: object = {}) => ({ id, author: 'user' as const, at: '2026-11-29T10:00:00.000Z', text: 'x', ...over })
+const stageEvent = (over: object = {}) => ({ id: 'e-1', toStage: 'threats' as const, at: '2026-11-29T10:00:00.000Z', ...over })
+const addThreat = (over: object = {}) => ({
+  id: 'ch-1', kind: 'change' as const, reason: 'r', ops: [{ op: 'add' as const, entity: 'threat' as const, value: {} }], ...over,
+})
+const stageThread = (changes: object[]) => ({
+  id: 'th-1', target: { type: 'stage' as const, stage: 'threats' as const }, resolved: false,
+  messages: [msg('m-1', { author: 'agent', changes })],
+})
+
 describe('StageBar actions', () => {
-  it('model stage: the button submits a stage change to threats with pending items', () => {
-    const onSubmit = vi.fn()
-    const comments = [{ id: 'c1', target: { type: 'canvas' as const }, text: 'x' }]
-    render(<StageBar stage="model" status="awaiting-user" view="model" comments={comments} triage={[]} onView={() => {}} onSubmit={onSubmit} />)
+  it('model stage: the button posts a stage change to threats', () => {
+    const onStage = vi.fn()
+    render(<StageBar {...bar} stage="model" status="awaiting-user" view="model" onView={() => {}} onStage={onStage} />)
     fireEvent.click(screen.getByRole('button', { name: /model looks right/i }))
-    expect(onSubmit).toHaveBeenCalledWith({ type: 'stage-change', toStage: 'threats', comments, triage: [] })
+    expect(onStage).toHaveBeenCalledWith('threats')
   })
 
-  it('threats and mitigations stages offer their buttons; mitigations finishes', () => {
-    const onSubmit = vi.fn()
-    const { rerender } = render(<StageBar stage="threats" status="awaiting-user" view="threats" onView={() => {}} onSubmit={onSubmit} />)
-    fireEvent.click(screen.getByRole('button', { name: /threats triaged/i }))
-    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ toStage: 'mitigations' }))
-    rerender(<StageBar stage="mitigations" status="awaiting-user" view="mitigations" onView={() => {}} onSubmit={onSubmit} />)
+  it('mitigations finishes', () => {
+    const onStage = vi.fn()
+    render(<StageBar {...bar} stage="mitigations" status="awaiting-user" view="mitigations" onStage={onStage} />)
     fireEvent.click(screen.getByRole('button', { name: /finish/i }))
-    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ toStage: 'done' }))
+    expect(onStage).toHaveBeenCalledWith('done')
   })
 
-  it('action buttons are disabled unless awaiting-user', () => {
-    render(<StageBar stage="model" status="agent-working" view="model" onView={() => {}} onSubmit={() => {}} />)
-    expect((screen.getByRole('button', { name: /model looks right/i }) as HTMLButtonElement).disabled).toBe(true)
+  it('threats gate: disabled with an open threat, enabled when all triaged and the stage answered', async () => {
+    const model = await example()
+    const open = { ...model, threats: model.threats.map((t, i) => (i === 0 ? { ...t, status: 'open' as const } : t)) }
+    const triaged = { ...model, threats: model.threats.map(t => ({ ...t, status: 'mitigate' as const })) }
+    const answered = { threads: [], events: [stageEvent({ answeredBy: 'm-1' })] }
+    expect(threatsGate(open, answered)).toBe(false)
+    expect(threatsGate(triaged, { threads: [], events: [stageEvent()] })).toBe(false) // stage not answered
+    expect(threatsGate(triaged, answered)).toBe(true)
+    expect(threatsGate(triaged, { threads: [stageThread([addThreat()])], events: answered.events } as never)).toBe(false) // undecided add-threat
+    expect(threatsGate(triaged, { threads: [stageThread([addThreat({ decision: { decision: 'reject', at: 'x' } })])], events: answered.events } as never)).toBe(true)
+    const onStage = vi.fn()
+    const { rerender } = render(<StageBar {...bar} gate={{ threatsDone: false }} stage="threats" status="awaiting-user" view="threats" onStage={onStage} />)
+    const btn = () => screen.getByRole('button', { name: /threats triaged/i }) as HTMLButtonElement
+    expect(btn().disabled).toBe(true)
+    rerender(<StageBar {...bar} stage="threats" status="awaiting-user" view="threats" onStage={onStage} />)
+    fireEvent.click(btn())
+    expect(onStage).toHaveBeenCalledWith('mitigations')
+  })
+
+  it('undecided count is shown but does not disable Finish', () => {
+    const onStage = vi.fn()
+    render(<StageBar {...bar} unresolved={2} undecided={1} stage="mitigations" status="awaiting-user" view="mitigations" onStage={onStage} />)
+    const finish = screen.getByRole('button', { name: /finish/i }) as HTMLButtonElement
+    expect(finish.textContent).toContain('2 unresolved')
+    expect(finish.textContent).toContain('1 undecided')
+    expect(finish.disabled).toBe(false)
+    fireEvent.click(finish)
+    expect(onStage).toHaveBeenCalledWith('done')
   })
 
   it('later tabs are disabled; an earlier tab switches view and offers Return', () => {
     const onView = vi.fn()
-    const onSubmit = vi.fn()
-    const { rerender } = render(<StageBar stage="threats" status="awaiting-user" view="threats" onView={onView} onSubmit={onSubmit} />)
+    const onStage = vi.fn()
+    const { rerender } = render(<StageBar {...bar} stage="threats" status="awaiting-user" view="threats" onView={onView} onStage={onStage} />)
     expect((screen.getByRole('button', { name: 'Mitigations' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Model' }))
     expect(onView).toHaveBeenCalledWith('model')
-    rerender(<StageBar stage="threats" status="awaiting-user" view="model" onView={onView} onSubmit={onSubmit} />)
-    fireEvent.click(screen.getByRole('button', { name: /return to model/i }))
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ type: 'stage-change', toStage: 'model' }))
-  })
-})
-
-describe('fix round 1', () => {
-  it('hides triage buttons on mitigated threats but keeps the thread', async () => {
-    const model = await example()
-    const id = model.threats.find(t => t.status === 'mitigated')!.id
-    render(<ThreatsTab model={model} threads={threads()} onTriage={async () => {}} />)
-    const card = document.querySelector(`[data-threat="${id}"]`) as HTMLElement
-    expect(card.querySelector('button[data-action]')).toBeNull()
-    expect(card.querySelector('textarea[aria-label="Reply"]')).not.toBeNull()
-  })
-
-  it('StageBar shows unsent count and Return mentions pending', () => {
-    const triage = [{ threat: 'T1', status: 'mitigate' as const }]
-    render(<StageBar stage="threats" status="awaiting-user" view="model" triage={triage} onView={() => {}} onSubmit={() => {}} />)
-    expect(screen.getByText('1 unsent')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Return to Model (sends 1 pending)' })).toBeTruthy()
+    rerender(<StageBar {...bar} stage="threats" status="awaiting-user" view="model" onView={onView} onStage={onStage} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Return to Model' }))
+    expect(onStage).toHaveBeenCalledWith('model')
   })
 
   it('done stage has no actions', () => {
-    render(<StageBar stage="done" status="awaiting-user" view="model" onView={() => {}} onSubmit={() => {}} />)
+    render(<StageBar {...bar} stage="done" status="awaiting-user" view="model" />)
     expect(screen.queryByRole('button', { name: /return to/i })).toBeNull()
   })
+})
 
-  describe('useStageView', () => {
-    const comments = { pending: [], send: vi.fn(async () => true) } as never
-    it('restores triage from storage and drops stale ids', async () => {
-      const model = await example()
-      const key = `${draftKey(model, 1)}:triage`
-      localStorage.setItem(key, JSON.stringify([{ threat: 'T1', status: 'mitigate' }, { threat: 'T99', status: 'mitigate' }]))
-      const { result } = renderHook(() => useStageView('threats', comments, () => {}, model, 1))
-      await waitFor(() => expect(result.current.triage).toEqual([{ threat: 'T1', status: 'mitigate' }]))
-      await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual([{ threat: 'T1', status: 'mitigate' }]))
-      localStorage.clear()
-    })
-    it('submit omits stale triage', async () => {
-      const model = await example()
-      const send = vi.fn(async () => true)
-      const { result } = renderHook(() => useStageView('threats', { pending: [], send } as never, () => {}, model, 1))
-      act(() => result.current.onTriage({ threat: 'T99', status: 'mitigate' }))
-      await act(() => result.current.submit({ type: 'comments' }))
-      expect(send).toHaveBeenCalledWith(expect.objectContaining({ triage: [] }))
-      localStorage.clear()
-    })
+describe('header listening state', () => {
+  afterEach(() => vi.useRealTimers())
+  it('shows "not listening" once the heartbeat is older than 30 s, re-evaluated on an interval', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-29T10:00:30.000Z'))
+    const listeningAt = '2026-11-29T10:00:10.000Z' // 20 s old
+    render(<StageBar {...bar} stage="model" status="agent-working" working={1} listeningAt={listeningAt} />)
+    expect(screen.queryByText('Agent is not listening')).toBeNull()
+    act(() => { vi.advanceTimersByTime(15_000) })
+    expect(screen.getByText('Agent is not listening')).toBeTruthy()
+  })
+  it('shows it at once when never listening, and not when nothing is queued', () => {
+    const { rerender } = render(<StageBar {...bar} stage="model" status="agent-working" working={2} listeningAt={null} />)
+    expect(screen.getByText('Agent is not listening')).toBeTruthy()
+    rerender(<StageBar {...bar} stage="model" status="awaiting-user" working={0} listeningAt={null} />)
+    expect(screen.queryByText('Agent is not listening')).toBeNull()
+  })
+})
+
+it('hides triage buttons on mitigated threats but keeps the thread', async () => {
+  const model = await example()
+  const id = model.threats.find(t => t.status === 'mitigated')!.id
+  render(<ThreatsTab model={model} threads={threads()} onTriage={async () => {}} />)
+  const card = document.querySelector(`[data-threat="${id}"]`) as HTMLElement
+  expect(card.querySelector('button[data-action]')).toBeNull()
+  expect(card.querySelector('textarea[aria-label="Reply"]')).not.toBeNull()
+})
+
+describe('useStageView', () => {
+  it('follows the server stage and selects threats', () => {
+    const setSelection = vi.fn()
+    const { result, rerender } = renderHook(({ stage }) => useStageView(stage, setSelection), { initialProps: { stage: 'model' as const } as { stage: 'model' | 'threats' } })
+    expect(result.current.view).toBe('model')
+    rerender({ stage: 'threats' })
+    expect(result.current.view).toBe('threats')
+    act(() => result.current.setView('model'))
+    act(() => result.current.selectThreat('T1', true))
+    expect(setSelection).toHaveBeenCalledWith({ kind: 'threat', id: 'T1' })
+    expect(result.current.view).toBe('threats')
   })
 })
 
 describe('agent working on a stage change (issue #2)', () => {
-  const round = (n: number, type: 'comments' | 'stage-change', toStage?: 'threats' | 'mitigations' | 'done' | 'model', extra: object = {}) =>
-    ({ round: n, dir: `review/round-0${n}`, submission: { round: n, stage: 'model', type, ...(toStage ? { toStage } : {}), submittedAt: '2026-11-29T10:00:00.000Z', comments: [], triage: [] }, ...extra }) as never
+  const current = (over: object) => ({ stage: 'model', status: 'agent-working', working: 1, ...over }) as never
 
   describe('agentWork', () => {
     it('returns the pending stage change while the agent works', () => {
-      expect(agentWork('agent-working', [round(1, 'stage-change', 'threats')])).toEqual({ toStage: 'threats', since: '2026-11-29T10:00:00.000Z' })
-      expect(agentWork('drafting', [round(1, 'stage-change', 'mitigations')])).toEqual({ toStage: 'mitigations', since: '2026-11-29T10:00:00.000Z' })
+      expect(agentWork(current({ pendingStage: { toStage: 'threats', since: '2026-11-29T10:00:00.000Z' } }))).toEqual({ toStage: 'threats', since: '2026-11-29T10:00:00.000Z' })
     })
-    it('has no toStage for a comment round', () => {
-      expect(agentWork('agent-working', [round(1, 'comments')])).toEqual({ since: '2026-11-29T10:00:00.000Z' })
+    it('has no toStage for plain messages', () => {
+      expect(agentWork(current({}))).toEqual({})
     })
-    it('is undefined when the agent is not working', () => {
-      expect(agentWork('awaiting-decisions', [round(1, 'stage-change', 'threats')])).toBeUndefined()
-      expect(agentWork('awaiting-user', [round(1, 'stage-change', 'threats')])).toBeUndefined()
-      expect(agentWork('drafting', [])).toEqual({})
+    it('is undefined when nothing is queued', () => {
+      expect(agentWork(current({ status: 'awaiting-user', working: 0 }))).toBeUndefined()
     })
+  })
+
+  it('reviewCounts counts open threads and undecided changes', async () => {
+    const model = await example()
+    const f = {
+      threads: [
+        stageThread([addThreat(), addThreat({ id: 'ch-2', decision: { decision: 'accept', at: 'x' } }), addThreat({ id: 'ch-3', stale: { error: 'e', at: 'x' } })]),
+        { id: 'th-2', target: { type: 'element' as const, id: 'api-gw' }, resolved: true, messages: [msg('m-2')] },
+      ],
+      events: [],
+    }
+    expect(reviewCounts(model, f as never)).toEqual({ unresolved: 1, undecided: 1 })
   })
 
   const empty = async () => ({ ...(await example()), threats: [], mitigations: [] })
@@ -325,16 +366,5 @@ describe('agent working on a stage change (issue #2)', () => {
   it('the spinner omits the counter without a valid start time', () => {
     render(<AgentWorking label="Agent is identifying threats…" />)
     expect(screen.queryByText(/elapsed/)).toBeNull()
-  })
-
-  it('StageBar status text names the stage the agent is working towards', () => {
-    const { rerender } = render(<StageBar stage="threats" status="agent-working" toStage="threats" />)
-    expect(screen.getByText('Agent is identifying threats…')).toBeTruthy()
-    rerender(<StageBar stage="mitigations" status="agent-working" toStage="mitigations" />)
-    expect(screen.getByText('Agent is proposing mitigations…')).toBeTruthy()
-    rerender(<StageBar stage="threats" status="agent-working" />)
-    expect(screen.getByText('Agent is working on your comments…')).toBeTruthy()
-    rerender(<StageBar stage="threats" status="awaiting-user" toStage="threats" />)
-    expect(screen.getByText('Waiting for you')).toBeTruthy()
   })
 })

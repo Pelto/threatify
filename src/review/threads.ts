@@ -141,7 +141,7 @@ type MutateOpts<T> = {
 
 async function mutate<T>(folder: string, fn: (f: ThreadsFile) => T | Promise<T>, opts: MutateOpts<T> = {}): Promise<T> {
   return withReviewLock(folder, async () => {
-    if (isDrafting(await readDraft(folder), [])) throw new ConflictError('the first draft is not finished; review has not started')
+    if (isDrafting(await readDraft(folder))) throw new ConflictError('the first draft is not finished; review has not started')
     const f = await readThreads(folder)
     if (!opts.agent && currentStage(f) === 'done') throw new ConflictError('the review is done')
     const result = await fn(f)

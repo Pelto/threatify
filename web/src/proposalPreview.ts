@@ -1,7 +1,7 @@
 import { ENTITY_COLLECTION, type Model } from '@core/model/schema.js'
 import type { Issue } from '@core/model/issues.js'
-import { applyDecisions } from '@core/proposal/apply.js'
-import type { Decision, Op, Proposal } from '@core/proposal/schema.js'
+import { applyItem } from '@core/proposal/apply.js'
+import type { ChangeItem, Op } from '@core/proposal/schema.js'
 import type { RenderOpts } from '@core/render/svg.js'
 
 type Highlight = NonNullable<RenderOpts['highlight']>
@@ -50,29 +50,19 @@ export function opLine(op: Op, model?: Model | null): { text: string; title?: st
 const addedId = (op: Op) => (op.op === 'add' ? [fmtValue((op.value as { id?: unknown } | null)?.id)] : [])
 
 /**
- * Preview: undecided items (and overrides still missing a reason) count as accept. Remove ops are not applied,
+ * Preview of one proposed change: a change as if accepted, a pushback as if overridden. Remove ops are not applied,
  * so the removed entities stay in the preview model and are shown with the `removed` highlight.
  */
-export function previewOf(model: Model, proposal: Proposal, tentative: Decision[]): Preview {
-  const byItem = new Map(
-    tentative.filter(d => !(d.decision === 'override' && !d.reason?.trim())).map(d => [d.item, d]),
-  )
-  const effective = proposal.items.map(i => byItem.get(i.id) ?? { item: i.id, decision: 'accept' as const })
-  const withoutRemoves: Proposal = {
-    ...proposal,
-    items: proposal.items.map(i => ({ ...i, ops: i.ops.filter(o => o.op !== 'remove') })),
-  }
-  const r = applyDecisions(model, withoutRemoves, effective, new Date().toISOString())
+export function previewOf(model: Model, change: ChangeItem): Preview {
+  const withoutRemoves: ChangeItem = { ...change, ops: change.ops.filter(o => o.op !== 'remove') }
+  const decision = change.kind === 'pushback' ? { decision: 'override' as const, reason: 'preview' } : { decision: 'accept' as const }
+  const r = applyItem(model, withoutRemoves, decision, new Date().toISOString())
   if (!r.ok) return r
   const highlight: Highlight = { added: [], changed: [], removed: [] }
-  for (const item of proposal.items) {
-    const d = byItem.get(item.id)?.decision ?? 'accept'
-    if (!(d === 'override' || (d === 'accept' && item.kind === 'change'))) continue
-    for (const op of item.ops) {
-      if (op.op === 'add') highlight.added.push(...addedId(op))
-      else if (op.op === 'remove') highlight.removed.push(op.id)
-      else if (op.entity !== 'scope') highlight.changed.push(op.id)
-    }
+  for (const op of change.ops) {
+    if (op.op === 'add') highlight.added.push(...addedId(op))
+    else if (op.op === 'remove') highlight.removed.push(op.id)
+    else if (op.entity !== 'scope') highlight.changed.push(op.id)
   }
   return { ok: true, model: r.model, highlight }
 }

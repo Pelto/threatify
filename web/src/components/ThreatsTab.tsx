@@ -33,7 +33,7 @@ export type ThreatsTabProps = {
   onSelect?: (id: string) => void
   /** The agent is identifying threats (pending stage change to threats). */
   working?: boolean
-  /** When that round was submitted, for the elapsed counter. */
+  /** When that stage change was posted, for the elapsed counter. */
   since?: string
 }
 

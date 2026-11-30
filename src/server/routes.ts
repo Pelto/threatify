@@ -4,7 +4,7 @@ import { loadModel } from '../model/io.js'
 import { loadLayout, saveLayout, type LayoutState } from '../render/layoutState.js'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { ConflictError, decide, isDrafting, listRounds, readDraft, reviewDir, submit } from '../review/store.js'
+import { ConflictError, isDrafting, readDraft, reviewDir } from '../review/store.js'
 import {
   NotFoundError,
   decideChange,
@@ -68,19 +68,17 @@ const NewThreadBody = PostBody.extend({
 const ChangeDecisionBody = z.object({ decision: z.enum(['accept', 'reject', 'override']), reason: z.string().optional() })
 const TriageBody = z.object({ threat: nonEmpty, status: z.enum(['mitigate', 'accepted', 'not-applicable']), rationale: z.string().optional() })
 const StageBody = z.object({ toStage: z.enum(['model', 'threats', 'mitigations', 'done']) })
-const DecideBody = z.object({ round: z.number().int(), decisions: z.array(z.any()) })
 
 async function state(folder: string) {
   const loaded = await loadModel(folder)
   const issues = await validateFolder(folder)
-  const rounds = await listRounds(folder)
   const draft = (await readDraft(folder)) ?? null
   const threads = await readThreads(folder)
   const listeningAt = await fsp.stat(path.join(reviewDir(folder), '.listening')).then(st => st.mtime.toISOString(), () => null)
   const exists = loaded.ok || !loaded.issues.some(i => i.code === 'model-missing')
   const layout: LayoutState = loaded.ok ? await loadLayout(folder, loaded.model) : { expanded: [], nudges: {} }
-  const current = reviewStatus(threads, { drafting: isDrafting(draft ?? undefined, []), modelExists: exists })
-  return { model: loaded.ok ? loaded.model : null, issues, layout, rounds, draft, threads, current, listeningAt }
+  const current = reviewStatus(threads, { drafting: isDrafting(draft ?? undefined), modelExists: exists })
+  return { model: loaded.ok ? loaded.model : null, issues, layout, draft, threads, current, listeningAt }
 }
 
 const badBody = (res: ServerResponse, error: z.ZodError) =>
@@ -91,16 +89,6 @@ export async function handleApi(folder: string, req: IncomingMessage, res: Serve
   try {
     const method = req.method
     if (pathname === '/api/state' && method === 'GET') return send(res, 200, await state(folder))
-    if (pathname === '/api/submit' && method === 'POST') {
-      const r = await submit(folder, (await readJson(req)) as Parameters<typeof submit>[1])
-      return r.ok ? send(res, 200, { submission: r.submission }) : send(res, 422, { issues: r.issues })
-    }
-    if (pathname === '/api/decide' && method === 'POST') {
-      const body = DecideBody.safeParse(await readJson(req))
-      if (!body.success) return send(res, 422, { issues: body.error.issues.map(i => ({ level: 'error', code: 'schema', path: i.path.join('.'), message: i.message })) })
-      const r = await decide(folder, body.data.round, body.data.decisions)
-      return r.ok ? send(res, 200, {}) : send(res, 422, { issues: r.issues })
-    }
     if (pathname === '/api/threads' && method === 'POST') {
       const body = NewThreadBody.safeParse(await readJson(req))
       if (!body.success) return badBody(res, body.error)

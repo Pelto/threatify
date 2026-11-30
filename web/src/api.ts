@@ -1,14 +1,13 @@
 import type { Issue } from '@core/model/issues.js'
 import type { Model } from '@core/model/schema.js'
 import type { LayoutState } from '@core/render/layoutState.js'
-import type { Draft, RoundInfo } from '@core/review/store.js'
+import type { Draft } from '@core/review/store.js'
 import type { Change, Message, Stage, StageEvent, Thread, ThreadTarget, ThreadsFile, reviewStatus } from '@core/review/threads.js'
 
 export type AppState = {
   model: Model | null
   issues: Issue[]
   layout: LayoutState
-  rounds: RoundInfo[]
   /** The agent's drafting log; null when the model was not drafted live. */
   draft?: Draft | null
   threads: ThreadsFile
@@ -46,8 +45,6 @@ const json = (method: string, body: unknown): RequestInit => ({
 })
 
 export const getState = () => call<AppState>('/api/state')
-export const submit = (body: unknown) => call<{ submission: unknown }>('/api/submit', json('POST', body))
-export const decide = (body: { round: number; decisions: unknown[] }) => call<object>('/api/decide', json('POST', body))
 export const putLayout = (state: LayoutState) => call<object>('/api/layout', json('PUT', state))
 
 export const postThread = (body: { target: ThreadTarget; text: string; explain?: boolean }) =>

@@ -14,7 +14,7 @@ class FakeWS {
 }
 
 const mkState = (round: number) =>
-  ({ model: null, issues: [], layout: { expanded: [], nudges: {} }, rounds: [], threads: { threads: [], events: [] }, listeningAt: null, current: { stage: 'model', status: 'drafting', working: round } }) as AppState
+  ({ model: null, issues: [], layout: { expanded: [], nudges: {} }, threads: { threads: [], events: [] }, listeningAt: null, current: { stage: 'model', status: 'drafting', working: round } }) as AppState
 const res = (status: number, body: string) => new Response(body, { status })
 
 beforeEach(() => {

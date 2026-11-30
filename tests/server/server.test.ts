@@ -79,38 +79,31 @@ test('state with cookie; api is no-store', async () => {
   const s = await r.json()
   expect(s.current.status).toBe('awaiting-user')
   expect(s.model).not.toBeNull()
-  expect(Array.isArray(s.rounds)).toBe(true)
+  expect(s.rounds).toBeUndefined()
 })
 
 test('rejects wrong Host and foreign Origin', async () => {
   await start()
   expect(await rawRequest(server!.port, '/api/state', { host: `evil.example:${server!.port}`, cookie: cookie() })).toBe(403)
   expect(await rawRequest(server!.port, '/api/state', { host: `localhost:${server!.port}`, cookie: cookie() })).toBe(200)
-  const r = await fetch(`${base()}/api/submit`, json({ type: 'comments', comments: [], triage: [] }, { origin: 'http://evil.example' }))
+  const r = await fetch(`${base()}/api/threads`, json({ target: { type: 'stage', stage: 'model' }, text: 'x' }, { origin: 'http://evil.example' }))
   expect(r.status).toBe(403)
   const ok = await fetch(`${base()}/api/state`, { headers: { cookie: cookie() } })
   expect((await ok.json()).current.working).toBe(0)
 })
 
-test('submit 200 then 409; bad body 422; content-type and size checks', async () => {
+test('the round routes are gone', async () => {
   await start()
-  const body = { type: 'comments', comments: [{ id: 'c1', target: { type: 'canvas' }, text: 'hi' }], triage: [] }
-  const a = await fetch(`${base()}/api/submit`, json(body))
-  expect(a.status).toBe(200)
-  expect((await a.json()).submission.round).toBe(1)
-  expect((await fetch(`${base()}/api/submit`, json(body))).status).toBe(409)
-  const bad = await fetch(`${base()}/api/decide`, json({ round: 1, decisions: [] }))
-  expect([409, 422]).toContain(bad.status)
-  expect((await fetch(`${base()}/api/submit`, { method: 'POST', headers: { cookie: cookie() }, body: '{}' })).status).toBe(415)
-  expect((await fetch(`${base()}/api/submit`, { method: 'POST', headers: { cookie: cookie(), 'content-type': 'application/json' }, body: '{nope' })).status).toBe(400)
-  expect((await fetch(`${base()}/api/submit`, { method: 'POST', headers: { cookie: cookie(), 'content-type': 'application/json' }, body: 'x'.repeat(1_100_000) })).status).toBe(413)
+  expect((await fetch(`${base()}/api/submit`, json({ type: 'comments', comments: [], triage: [] }))).status).toBe(404)
+  expect((await fetch(`${base()}/api/decide`, json({ round: 1, decisions: [] }))).status).toBe(404)
 })
 
-test('submit with invalid schema gives 422 issues', async () => {
+test('content-type and size checks', async () => {
   await start()
-  const r = await fetch(`${base()}/api/submit`, json({ type: 'comments', comments: [{ id: 'c', target: { type: 'element', id: 'nope' }, text: 't' }], triage: [] }))
-  expect(r.status).toBe(422)
-  expect((await r.json()).issues.length).toBeGreaterThan(0)
+  const post = (init: RequestInit) => fetch(`${base()}/api/threads`, { method: 'POST', ...init })
+  expect((await post({ headers: { cookie: cookie() }, body: '{}' })).status).toBe(415)
+  expect((await post({ headers: { cookie: cookie(), 'content-type': 'application/json' }, body: '{nope' })).status).toBe(400)
+  expect((await post({ headers: { cookie: cookie(), 'content-type': 'application/json' }, body: 'x'.repeat(1_100_000) })).status).toBe(413)
 })
 
 test('layout PUT persists and state reflects it', async () => {

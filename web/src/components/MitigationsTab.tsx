@@ -10,7 +10,7 @@ export type MitigationsTabProps = {
   onSelectThreat?: (id: string) => void
   /** The agent is proposing mitigations (pending stage change to mitigations). */
   working?: boolean
-  /** When that round was submitted, for the elapsed counter. */
+  /** When that stage change was posted, for the elapsed counter. */
   since?: string
 }
 

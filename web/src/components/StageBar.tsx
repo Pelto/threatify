@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react'
 import type { Issue } from '@core/model/issues.js'
-import type { Comment, Stage, Status, Triage } from '@core/review/store.js'
+import type { Stage } from '@core/review/threads.js'
 
 const STAGES: { id: Stage; label: string }[] = [
   { id: 'model', label: 'Model' },
@@ -7,51 +8,64 @@ const STAGES: { id: Stage; label: string }[] = [
   { id: 'mitigations', label: 'Mitigations' },
 ]
 
-const STATUS_TEXT: Record<Status, string> = {
-  drafting: 'Agent is drafting the model…',
-  'agent-working': 'Agent is working on your comments…',
-  'awaiting-decisions': 'Proposal ready — review it',
-  'awaiting-user': 'Waiting for you',
-}
-
-/** What the agent does after a stage change; other rounds keep the generic text. */
-const WORKING_TEXT: Partial<Record<Stage, string>> = {
-  threats: 'Agent is identifying threats…',
-  mitigations: 'Agent is proposing mitigations…',
-}
-
-const statusText = (status: Status, toStage?: Stage) =>
-  (status === 'agent-working' && toStage && WORKING_TEXT[toStage]) || STATUS_TEXT[status]
-
 const ACTIONS: Partial<Record<Stage, { label: string; to: Stage }>> = {
   model: { label: 'Model looks right → Threats', to: 'threats' },
   threats: { label: 'Threats triaged → Mitigations', to: 'mitigations' },
   mitigations: { label: 'Finish', to: 'done' },
 }
 
-export type StageChange = { type: 'stage-change'; toStage: Stage; comments: Comment[]; triage: Triage[] }
+const NOT_LISTENING_MS = 30_000
+const TICK_MS = 5_000
 
 export type StageBarProps = {
   stage: Stage
-  status: Status
-  /** Target of the stage change the agent is working on, if any. */
-  toStage?: Stage
+  status: 'drafting' | 'agent-working' | 'awaiting-user'
+  /** Queued items the agent has not answered yet. */
+  working: number
+  /** mtime of review/.listening; null when the agent has never listened. */
+  listeningAt: string | null
+  pendingStage?: { toStage: Stage; since: string }
   issues?: Issue[]
   /** The tab being looked at; defaults to the server's stage. */
   view?: Stage
-  comments?: Comment[]
-  triage?: Triage[]
+  gate: { threatsDone: boolean }
+  /** Open threads and undecided changes; shown on the action buttons, never blocking. */
+  unresolved: number
+  undecided: number
   onView?: (stage: Stage) => void
-  onSubmit?: (change: StageChange) => void
+  onStage?: (toStage: Stage) => void
 }
 
-export function StageBar({ stage, status, toStage, issues = [], view = stage, comments = [], triage = [], onView, onSubmit }: StageBarProps) {
+function statusText(status: StageBarProps['status'], working: number): string {
+  if (status === 'drafting') return 'Agent is drafting the model…'
+  if (working > 0) return `Agent is working on ${working} ${working === 1 ? 'message' : 'messages'}…`
+  return 'Waiting for you'
+}
+
+const countText = (unresolved: number, undecided: number) =>
+  [unresolved > 0 && `${unresolved} unresolved`, undecided > 0 && `${undecided} undecided`].filter(Boolean).map(t => ` · ${t}`).join('')
+
+/** True when `listeningAt` is missing or older than 30 s; re-evaluated every 5 s. */
+function useNotListening(listeningAt: string | null, active: boolean): boolean {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), TICK_MS)
+    return () => clearInterval(id)
+  }, [active])
+  if (!active) return false
+  return listeningAt === null || now - Date.parse(listeningAt) > NOT_LISTENING_MS
+}
+
+export function StageBar({ stage, status, working, listeningAt, issues = [], view = stage, gate, unresolved, undecided, onView, onStage }: StageBarProps) {
   const errors = issues.filter(i => i.level === 'error')
   const reached = (id: Stage) => id === stage || STAGES.findIndex(s => s.id === id) < STAGES.findIndex(s => s.id === stage) || stage === 'done'
-  const ready = status === 'awaiting-user'
-  const go = (toStage: Stage) => onSubmit?.({ type: 'stage-change', toStage, comments, triage })
+  const drafting = status === 'drafting'
+  const notListening = useNotListening(listeningAt, working > 0 && !drafting)
   const action = view === stage ? ACTIONS[stage] : undefined
-  const unsent = comments.length + triage.length
+  const gated = stage === 'threats' && !gate.threatsDone
+  const counts = stage === 'threats' ? '' : countText(unresolved, undecided)
   const back = stage === 'done' ? undefined : STAGES.find(s => s.id === view && view !== stage && reached(s.id))
   return (
     <>
@@ -66,10 +80,14 @@ export function StageBar({ stage, status, toStage, issues = [], view = stage, co
             </span>
           ))}
         </nav>
-        {action && <button type="button" className="primary" disabled={!ready} onClick={() => go(action.to)}>{action.label}</button>}
-        {back && <button type="button" className="primary" disabled={!ready} onClick={() => go(back.id)}>Return to {back.label}{unsent > 0 && ` (sends ${unsent} pending)`}</button>}
-        {unsent > 0 && <span className="unsent">{unsent} unsent</span>}
-        <span className={`status status-${status}`}>{statusText(status, toStage)}</span>
+        {action && (
+          <button type="button" className="primary" disabled={drafting || gated} title={gated ? 'Triage every open threat and decide proposed threats first' : undefined} onClick={() => onStage?.(action.to)}>
+            {action.label}{counts}
+          </button>
+        )}
+        {back && <button type="button" className="primary" disabled={drafting} onClick={() => onStage?.(back.id)}>Return to {back.label}</button>}
+        <span className={`status status-${status}`}>{statusText(status, working)}</span>
+        {notListening && <span className="status not-listening" role="status">Agent is not listening</span>}
       </div>
       {errors.length > 0 && (
         <div className="banner-error" role="alert">

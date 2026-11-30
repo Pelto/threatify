@@ -32,7 +32,7 @@ export function register(program: Command): void {
         console.error(`invalid --timeout "${opts.timeout}"`)
         process.exit(1)
       }
-      if (isDrafting(await readDraft(folder), [])) {
+      if (isDrafting(await readDraft(folder))) {
         // the page blocks messages while drafting, so waiting would never end
         console.error(`the draft is still open: run \`threatify progress ${folderArg} "<summary>" --done\` first`)
         process.exit(1)
