@@ -121,6 +121,42 @@ describe('threat and mitigation threads', () => {
   })
 })
 
+describe('triage failures and in-flight guard', () => {
+  it('a rejected accept keeps the rationale box and text and shows the error', async () => {
+    const model = await example()
+    const onTriage = vi.fn(async () => { throw new Error('rationale required') })
+    render(<ThreatsTab model={model} threads={threads()} onTriage={onTriage} />)
+    const card = document.querySelector('[data-threat="T1"]') as HTMLElement
+    fireEvent.click(card.querySelector('button[data-action="accepted"]')!)
+    fireEvent.change(screen.getByLabelText(/rationale/i), { target: { value: 'because' } })
+    fireEvent.click(screen.getByRole('button', { name: /confirm/i }))
+    await waitFor(() => expect(screen.getByText('rationale required')).toBeTruthy())
+    expect((screen.getByLabelText(/rationale/i) as HTMLTextAreaElement).value).toBe('because')
+  })
+
+  it('a rejected Mitigate is handled and shown on the card', async () => {
+    const model = await example()
+    const onTriage = vi.fn(async () => { throw new Error('network down') })
+    render(<ThreatsTab model={model} threads={threads()} onTriage={onTriage} />)
+    fireEvent.click(document.querySelector('[data-threat="T1"] button[data-action="mitigate"]')!)
+    await waitFor(() => expect(screen.getByText('network down')).toBeTruthy())
+  })
+
+  it('buttons are disabled while a triage is in flight', async () => {
+    const model = await example()
+    let finish!: () => void
+    const onTriage = vi.fn(() => new Promise<void>(r => { finish = r }))
+    render(<ThreatsTab model={model} threads={threads()} onTriage={onTriage} />)
+    const btn = document.querySelector('[data-threat="T1"] button[data-action="mitigate"]') as HTMLButtonElement
+    fireEvent.click(btn)
+    fireEvent.click(btn)
+    expect(onTriage).toHaveBeenCalledOnce()
+    expect(btn.disabled).toBe(true)
+    finish()
+    await waitFor(() => expect(btn.disabled).toBe(false))
+  })
+})
+
 describe('MitigationsTab', () => {
   it('clicking a linked threat id selects it', async () => {
     const model = await example()

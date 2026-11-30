@@ -46,15 +46,21 @@ function ThreatCard({ t, model, threads, selected, onTriage, onSelect, readOnly 
   // mitigated status comes from existing controls, so there is nothing to triage
   const triageable = !readOnly && t.status !== 'mitigated'
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn() }
-  const confirm = () => {
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const run = async (input: TriageInput): Promise<boolean> => {
+    if (busy) return false
+    setBusy(true); setFailure(null)
+    try { await onTriage(input); return true } catch (e) { setFailure(e instanceof Error ? e.message : String(e)); return false } finally { setBusy(false) }
+  }
+  const confirm = async () => {
     if (!asking) return
     if (!rationale.trim()) return setMissing(true)
-    void onTriage({ threat: t.id, status: asking, rationale: rationale.trim() })
-    setAsking(null); setRationale(''); setMissing(false)
+    if (await run({ threat: t.id, status: asking, rationale: rationale.trim() })) { setAsking(null); setRationale(''); setMissing(false) }
   }
   const mitigate = () => {
     setAsking(null); setRationale(''); setMissing(false)
-    void onTriage({ threat: t.id, status: 'mitigate' })
+    void run({ threat: t.id, status: 'mitigate' })
   }
   return (
     <div className={`thr thr-${severity(t)}${selected ? ' thr-selected' : ''}`} data-threat={t.id} onClick={() => onSelect?.(t.id)}>
@@ -76,12 +82,13 @@ function ThreatCard({ t, model, threads, selected, onTriage, onSelect, readOnly 
       <div className="btns">
         {triageable && (
           <>
-            <button type="button" data-action="mitigate" aria-pressed={t.status === 'mitigate'} onClick={stop(mitigate)}>Mitigate</button>
-            <button type="button" data-action="accepted" aria-pressed={t.status === 'accepted'} onClick={stop(() => setAsking('accepted'))}>Accept risk</button>
-            <button type="button" data-action="not-applicable" aria-pressed={t.status === 'not-applicable'} onClick={stop(() => setAsking('not-applicable'))}>Not applicable</button>
+            <button type="button" data-action="mitigate" aria-pressed={t.status === 'mitigate'} disabled={busy} onClick={stop(mitigate)}>Mitigate</button>
+            <button type="button" data-action="accepted" aria-pressed={t.status === 'accepted'} disabled={busy} onClick={stop(() => setAsking('accepted'))}>Accept risk</button>
+            <button type="button" data-action="not-applicable" aria-pressed={t.status === 'not-applicable'} disabled={busy} onClick={stop(() => setAsking('not-applicable'))}>Not applicable</button>
           </>
         )}
       </div>
+      {failure && !asking && <p className="banner-error" role="alert">{failure}</p>}
       {asking && triageable && (
         <div className="rationale" onClick={e => e.stopPropagation()}>
           <label>
@@ -89,7 +96,8 @@ function ThreatCard({ t, model, threads, selected, onTriage, onSelect, readOnly 
             <textarea value={rationale} onChange={e => { setRationale(e.target.value); setMissing(false) }} />
           </label>
           {missing && <p className="banner-error" role="alert">A rationale is required.</p>}
-          <button type="button" className="primary" onClick={confirm}>Confirm</button>
+          {failure && <p className="banner-error" role="alert">{failure}</p>}
+          <button type="button" className="primary" disabled={busy} onClick={() => void confirm()}>Confirm</button>
           <button type="button" onClick={() => { setAsking(null); setMissing(false) }}>Cancel</button>
         </div>
       )}

@@ -31,11 +31,7 @@ export function App() {
   const draft = state?.draft ?? null
   const drafting = status === 'drafting'
   const threads = useThreads(state)
-  const [triageError, setTriageError] = useState<string | null>(null)
-  const onTriage = async (t: Parameters<typeof postTriage>[0]) => {
-    setTriageError(null)
-    try { await postTriage(t) } catch (e) { setTriageError(e instanceof Error ? e.message : String(e)) }
-  }
+  const onTriage = async (t: Parameters<typeof postTriage>[0]) => { await postTriage(t) } // rejects on failure; the card shows the error
   const comments = useComments(live, round, diagram)
   const proposal = useProposal(live, state?.rounds ?? [], status)
   const previewing = proposal.preview?.ok ? proposal.preview : null
@@ -65,7 +61,6 @@ export function App() {
           onSubmit={c => void sv.submit(c)}
         />
       </header>
-      {triageError && <div className="banner-error" role="alert">{triageError}</div>}
       {error && <div className="banner-error" role="alert">Connection problem: {error}</div>}
       {layoutError && <div className="banner-error" role="alert">{layoutError}</div>}
       <main className="main">
