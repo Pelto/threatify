@@ -43,6 +43,7 @@ Read these before you start. They are what separates a useful model from noise.
 9. **One environment per model.** Default to `prod`. If the request or repo does not make it clear, ask. Resolve per-environment IaC config for that environment (see `references/discovery.md`).
 10. **Drift.** When IaC (`file`) and the deployed state (`verified`) disagree about the same property, record both, model the deployed value, and raise the drift as a threat.
 11. **Ask in the terminal, one question at a time.** Use it for scope ambiguity, sources, environment and missing repo paths. Do not ask the user to read files you can read.
+12. **Always include the workspace link.** Any terminal message that points the user at the page (workspace opened, draft ready, reply posted, stage answered, await timed out, final summary while the server runs) contains the full URL from `serve`, `?key=` included, as a clickable link. Never write "on the page" or "in the workspace" without it: the user should never have to ask for the link. If you no longer have it, run `threatify serve <folder>` (idempotent: it prints the running server's URL). The key goes only in terminal messages to the user, never in `progress` text, replies, model files or commits.
 
 ## Workflow
 
@@ -63,7 +64,7 @@ Open it now, before you investigate, so the user watches the model being built i
 
 - [ ] Run `threatify serve <folder>`. It prints `{"url","port","pid"}`. The port is deterministic per folder unless you pass `--port`. It runs fine with no `model.yaml` yet.
 - [ ] Run `threatify progress <folder> "<what you are about to do>"` (for example `"Scoping the orders flow in prod: reading infra/ first"`). This puts the page into drafting mode: it shows a live feed and blocks review until you finish the draft.
-- [ ] Give the user the full URL, including the `?key=` part, and tell them the diagram fills in as you go and that you'll ask for feedback when the draft is done. Do not paste the key anywhere else.
+- [ ] Give the user the full URL, including the `?key=` part, and tell them the diagram fills in as you go and that you'll ask for feedback when the draft is done. Keep the URL: you repeat it in every later message that points at the page (rule 12).
 
 ### 3. Discover and draft (live)
 
@@ -78,7 +79,7 @@ Build `model.yaml` in passes and report as you go. The page reloads on every wri
 - [ ] Progress messages are one short sentence the user can read at a glance. Name the thing and where it came from: `"Found public REST API orders-api (infra/api.tf:12)"`, `"Lambda orders-fn runs inside the VPC (deployed config matches IaC)"`. They follow rule 8: no secrets, values or tokens. `progress` refuses text that looks like a secret.
 - [ ] Warnings: investigate each. `unverifiable` means the repo is not cloned locally and is acceptable, but if `validate` reports many of them, set `path` on each repo in `scope.repos` (or in `threatify.local.yaml`) so they get verified.
 - [ ] **Finish the draft:** `threatify progress <folder> "Draft complete: <n> elements, <n> flows, <n> boundaries" --done`. It validates first and refuses while the model has errors. Only then does review start and will `await-review` wait (it exits `1` while the draft is open).
-- [ ] Ask for feedback in the terminal in one or two lines: the draft is ready on the page, review the diagram on the Model tab, start a thread on anything wrong or missing (each message goes to you as soon as it is posted), then use the stage button to move on to Threats when the model looks right.
+- [ ] Ask for feedback in the terminal in one or two lines, starting with the workspace link: the draft is ready at `<url>`, review the diagram on the Model tab, start a thread on anything wrong or missing (each message goes to you as soon as it is posted), then use the stage button to move on to Threats when the model looks right.
 
 ### 4. The review loop
 
@@ -89,11 +90,11 @@ Repeat until the review is done:
 - [ ] Run `threatify await-review <folder> --timeout 540` with a Bash tool timeout above 540 seconds (for example `timeout: 590000`), or run it in the background if your harness supports background commands that notify on exit, and wait for the notification. See "Reading await-review" below.
 - [ ] Answer **every** item it returned with `threatify reply`, then await again. Answer thread items before stage items. A thread reply answers all of that thread's pending items at once. Items you do not answer come back on the next plain `await-review` (`--new` skips items already picked up, stale changes included once you have picked them up).
 - [ ] Write the reply as a short markdown file and run `threatify reply <folder> th-N --file reply.md` (use `--file -` for stdin). Add `--changes changes.yaml` when the model should change (format in `references/schema.md`, "Replies and changes"). `reply` refuses a reply whose changes do not validate, prints the errors and exits `1`: fix them and send again. Warnings (for example an unverifiable file reference) are printed to stderr and the reply is still posted. Each change item must apply on its own against the current model: the user decides items one at a time, in any order, so put dependent ops (an add and the update that references it) in the same item, never in separate items.
-- [ ] Tell the user in one line that the reply is on the page, then await again.
+- [ ] Tell the user in one line that the reply is on the page, with the workspace link, then await again.
 
 ### 5. Model stage (stage: model)
 
-Answer the user's messages as in step 4. The user moves on with the Threats button, which queues a stage event. If `await-review` times out repeatedly, check that the server still runs (`threatify serve <folder>` is idempotent and prints the URL again) and tell the user where to find it.
+Answer the user's messages as in step 4. The user moves on with the Threats button, which queues a stage event. If `await-review` times out repeatedly, check that the server still runs (`threatify serve <folder>` is idempotent and prints the URL again) and post the link to the user again.
 
 ### 6. Threats (stage: threats)
 
