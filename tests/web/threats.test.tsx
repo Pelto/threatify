@@ -322,6 +322,12 @@ describe('agent working on a stage change (issue #2)', () => {
     expect(reviewCounts(model, f as never)).toEqual({ unresolved: 1, undecided: 1 })
   })
 
+  it('reviewCounts ignores orphan threads', async () => {
+    const model = await example()
+    const f = { threads: [{ ...stageThread([addThreat()]), id: 'th-9', target: { type: 'element' as const, id: 'gone' }, resolved: false }], events: [] }
+    expect(reviewCounts(model, f as never)).toEqual({ unresolved: 0, undecided: 0 })
+  })
+
   const empty = async () => ({ ...(await example()), threats: [], mitigations: [] })
 
   it('ThreatsTab shows a spinner instead of the empty state and zero counts', async () => {

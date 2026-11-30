@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Model } from '@core/model/schema.js'
-import { EXPLAIN_TEXT, isAskedOfAgent, threadStatus } from '@core/review/threadModel.js'
+import { EXPLAIN_TEXT, isAskedOfAgent, isThreadResolved, threadStatus } from '@core/review/threadModel.js'
 import type { Change, Message, Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
 import { opLine } from '../proposalPreview.js'
 import { Markdown } from '../markdown.js'
@@ -103,10 +103,12 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
   const messages = thread?.messages ?? []
   const itemTarget = target.type !== 'canvas' && target.type !== 'stage' ? target : undefined
 
-  if (thread && status === 'resolved' && collapsible && !expanded) {
+  if (thread && isThreadResolved(thread, model) && collapsible && !expanded) {
     return (
-      <div className="thread resolved">
+      <div className="thread resolved" data-status={status}>
         <button type="button" className="link" onClick={() => setExpanded(true)}>Resolved · {messages.length} {messages.length === 1 ? 'message' : 'messages'}</button>
+        {status === 'queued' && <span className="thread-status muted"> · Waiting for the agent</span>}
+        {status === 'replying' && <span className="thread-status muted"> · Agent is replying…</span>}
       </div>
     )
   }

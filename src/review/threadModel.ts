@@ -16,20 +16,28 @@ export const isAskedOfAgent = (m: Message): boolean => !m.answeredBy && (m.autho
 
 export type ThreadStatus = 'idle' | 'queued' | 'replying' | 'resolved'
 
-export function threadStatus(t: Thread, model: Model | null): ThreadStatus {
+/** Whether the thread counts as resolved: a threat thread follows the threat's triage, other threads their `resolved` flag. */
+export function isThreadResolved(t: Thread, model: Model | null): boolean {
   if (t.target.type === 'threat') {
     const target = t.target
     const threat = 'id' in target ? model?.threats.find(x => x.id === target.id) : undefined
-    if (threat) return threat.status !== 'open' ? 'resolved' : queueState(t)
+    if (threat) return threat.status !== 'open'
   }
-  return t.resolved ? 'resolved' : queueState(t)
+  return t.resolved
+}
+
+/** Display status: a pending question (queued/replying) wins over resolved, so it is never hidden. */
+export function threadStatus(t: Thread, model: Model | null): ThreadStatus {
+  const q = queueState(t)
+  if (q !== 'idle') return q
+  return isThreadResolved(t, model) ? 'resolved' : 'idle'
 }
 
 function queueState(t: Thread): 'idle' | 'queued' | 'replying' {
   const asked = t.messages.filter(isAskedOfAgent)
-  const stale = t.messages.some(m => m.changes?.some(c => c.stale && !c.stale.answeredBy))
-  if (asked.length === 0 && !stale) return 'idle'
-  return asked.some(m => m.pickedUpAt) ? 'replying' : 'queued'
+  const stale = t.messages.flatMap(m => m.changes ?? []).filter(c => c.stale && !c.stale.answeredBy)
+  if (asked.length === 0 && stale.length === 0) return 'idle'
+  return asked.some(m => m.pickedUpAt) || stale.some(c => c.stale!.pickedUpAt) ? 'replying' : 'queued'
 }
 
 /** False for an item thread whose item is no longer in the model; canvas and stage threads are always on the page. */

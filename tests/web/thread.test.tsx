@@ -211,4 +211,12 @@ describe('Thread', () => {
     fireEvent.click(screen.getByText('Resolve'))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('locked'))
   })
+
+  it('a collapsed resolved thread still shows a pending question', () => {
+    const m = { ...({ elements: [], flows: [], boundaries: [], mitigations: [] } as object), threats: [{ id: 'T1', status: 'accepted' }] } as never
+    const tg: ThreadTarget = { type: 'threat', id: 'T1' }
+    render(<Thread target={tg} thread={thread([msg({ id: 'm-1', author: 'user', text: 'q' })], { target: tg })} model={m} actions={actions()} />)
+    expect(screen.getByText(/Resolved · 1 message/)).toBeTruthy()
+    expect(screen.getByText(/Waiting for the agent/)).toBeTruthy()
+  })
 })

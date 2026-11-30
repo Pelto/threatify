@@ -7,7 +7,7 @@ import type { Model } from '../model/schema.js'
 import { checkChanges } from '../model/validate.js'
 import { applyItem } from '../proposal/apply.js'
 import { ChangeItemSchema, changeItemFields, pushbackRules, type ChangeItem } from '../proposal/schema.js'
-import { EXPLAIN_TEXT, isAskedOfAgent, threadStatus, type ThreadStatus } from './threadModel.js'
+import { EXPLAIN_TEXT, isAskedOfAgent, isThreadResolved, threadStatus, type ThreadStatus } from './threadModel.js'
 import {
   ConflictError,
   isDrafting,
@@ -44,13 +44,13 @@ const ChangeSchema = z
     ...changeItemFields,
     id: nonEmpty,
     decision: DecisionSchema.optional(),
-    stale: z.strictObject({ error: z.string(), at: nonEmpty, answeredBy: z.string().optional() }).optional(),
+    stale: z.strictObject({ error: z.string(), at: nonEmpty, pickedUpAt: z.string().optional(), answeredBy: z.string().optional() }).optional(),
   })
   .superRefine(pushbackRules)
 export type Change = ChangeItem & {
   id: string
   decision?: Decision
-  stale?: { error: string; at: string; answeredBy?: string }
+  stale?: { error: string; at: string; pickedUpAt?: string; answeredBy?: string }
 }
 
 const MessageSchema = z.strictObject({
@@ -99,7 +99,7 @@ export type ThreadsFile = z.infer<typeof ThreadsFileSchema>
 
 export class NotFoundError extends Error {}
 
-export { EXPLAIN_TEXT, threadStatus, type ThreadStatus }
+export { EXPLAIN_TEXT, isThreadResolved, threadStatus, type ThreadStatus }
 
 
 const threadsFile = (folder: string) => path.join(reviewDir(folder), 'threads.json')
@@ -256,7 +256,7 @@ export type PendingThread = {
 export type PendingStage = { event: string; toStage: Stage }
 export type Pending = { threads: PendingThread[]; stages: PendingStage[] }
 
-/** What the agent still owes an answer to. `newOnly` drops items it has already picked up (stale changes always count). */
+/** What the agent still owes an answer to. `newOnly` drops items it has already picked up (an unanswered stale change counts until it is picked up). */
 export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): Pending {
   const fresh = (x: { pickedUpAt?: string | undefined }) => !opts.newOnly || !x.pickedUpAt
   const threads: PendingThread[] = []
@@ -273,7 +273,7 @@ export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): 
         pendingIds.add(m.id)
       }
       for (const c of m.changes ?? []) {
-        if (c.stale && !c.stale.answeredBy) {
+        if (c.stale && !c.stale.answeredBy && fresh(c.stale)) {
           pending.push({
             type: 'stale',
             change: c.id,
@@ -294,15 +294,19 @@ export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): 
   return { threads, stages }
 }
 
-/** Stamps `pickedUpAt` on the messages and stage events in `items`. */
+/** Stamps `pickedUpAt` on the messages, stale changes and stage events in `items`. */
 export function markPickedUp(folder: string, items: Pending, now: Date = new Date()): Promise<void> {
   const messageIds = new Set(items.threads.flatMap(t => t.pending.flatMap(p => (p.type === 'stale' ? [] : [p.id]))))
+  const staleIds = new Set(items.threads.flatMap(t => t.pending.flatMap(p => (p.type === 'stale' ? [p.change] : []))))
   const eventIds = new Set(items.stages.map(s => s.event))
   const at = now.toISOString()
   return mutate(
     folder,
     f => {
-      for (const m of f.threads.flatMap(t => t.messages)) if (messageIds.has(m.id) && !m.pickedUpAt) m.pickedUpAt = at
+      for (const m of f.threads.flatMap(t => t.messages)) {
+        if (messageIds.has(m.id) && !m.pickedUpAt) m.pickedUpAt = at
+        for (const c of m.changes ?? []) if (c.stale && staleIds.has(c.id) && !c.stale.pickedUpAt) c.stale.pickedUpAt = at
+      }
       for (const e of f.events) if (eventIds.has(e.id) && !e.pickedUpAt) e.pickedUpAt = at
     },
     { agent: true },

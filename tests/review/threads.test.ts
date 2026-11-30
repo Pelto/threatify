@@ -19,6 +19,7 @@ import {
   reply,
   reviewStatus,
   setResolved,
+  isThreadResolved,
   threadStatus,
   triage,
 } from '../../src/review/threads.js'
@@ -320,6 +321,15 @@ test('a change that no longer applies becomes stale and is pending until the nex
   expect(hist).toContain('m-3')
   expect(hist).toContain('m-5')
   expect(pendingItems(f, { newOnly: true }).threads).toHaveLength(1)
+  expect(reviewStatus(f, { drafting: false, modelExists: true })).toMatchObject({ working: 1, queued: 1 })
+  // once the agent has picked the stale change up it is no longer queued, but is still owed an answer
+  await markPickedUp(dir, pendingItems(f, { newOnly: true }))
+  const g = await readThreads(dir)
+  expect(g.threads[0]!.messages.flatMap(m => m.changes ?? []).find(c => c.id === 'ch-2')!.stale!.pickedUpAt).toBeTruthy()
+  expect(pendingItems(g, { newOnly: true })).toEqual({ threads: [], stages: [] })
+  expect(pendingItems(g).threads[0]!.pending.some(p => p.type === 'stale')).toBe(true)
+  expect(reviewStatus(g, { drafting: false, modelExists: true })).toMatchObject({ working: 1, queued: 0 })
+  expect(threadStatus(g.threads[0]!, null)).toBe('replying')
   await expect(decideChange(dir, 'ch-2', { decision: 'accept' })).rejects.toBeInstanceOf(ConflictError)
   await reply(dir, 'th-1', { text: 'sorry' })
   expect(pendingItems(await readThreads(dir)).threads).toEqual([])
@@ -380,18 +390,24 @@ test('threadStatus of a threat thread follows the threat status', async () => {
   if (!m.ok) throw new Error('fixture')
   expect(threadStatus(f.threads[0]!, m.model)).toBe('queued')
   m.model.threats.find(x => x.id === 'T1')!.status = 'accepted'
-  expect(threadStatus(f.threads[0]!, m.model)).toBe('resolved')
+  expect(threadStatus(f.threads[0]!, m.model)).toBe('queued') // a pending question is not hidden by triage
+  expect(isThreadResolved(f.threads[0]!, m.model)).toBe(true)
   await markPickedUp(dir, pendingItems(f))
   const g = await readThreads(dir)
   m.model.threats.find(x => x.id === 'T1')!.status = 'open'
   expect(threadStatus(g.threads[0]!, m.model)).toBe('replying')
   await reply(dir, 'th-1', { text: 'a' })
-  expect(threadStatus((await readThreads(dir)).threads[0]!, m.model)).toBe('idle')
+  const answered = (await readThreads(dir)).threads[0]!
+  expect(threadStatus(answered, m.model)).toBe('idle')
+  m.model.threats.find(x => x.id === 'T1')!.status = 'accepted'
+  expect(threadStatus(answered, m.model)).toBe('resolved')
 })
 
 test('threadStatus of an item thread follows its resolved flag', async () => {
   await postMessage(dir, el, { text: 'q' })
   await setResolved(dir, 'th-1', true)
+  expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('queued') // the unanswered question still shows
+  await reply(dir, 'th-1', { text: 'a' })
   expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('resolved')
 })
 

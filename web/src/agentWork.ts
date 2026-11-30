@@ -1,5 +1,5 @@
 import type { Model } from '@core/model/schema.js'
-import { threadInModel, threadStatus } from '@core/review/threadModel.js'
+import { isThreadResolved, threadInModel } from '@core/review/threadModel.js'
 import type { Change, Stage, ThreadsFile, reviewStatus } from '@core/review/threads.js'
 
 export type AgentWork = {
@@ -30,7 +30,8 @@ export function threatsGate(model: Model, f: ThreadsFile): boolean {
 
 /** Header counts: threads still open, and proposed changes nobody has decided. */
 export function reviewCounts(model: Model | null, f: ThreadsFile): { unresolved: number; undecided: number } {
-  const unresolved = f.threads.filter(t => t.messages.length > 0 && (!model || threadInModel(model, t.target)) && threadStatus(t, model) !== 'resolved').length
-  const undecided = f.threads.reduce((n, t) => n + t.messages.reduce((k, m) => k + (m.changes?.filter(isUndecided).length ?? 0), 0), 0)
+  const live = f.threads.filter(t => !model || threadInModel(model, t.target)) // orphan threads render read-only
+  const unresolved = live.filter(t => t.messages.length > 0 && !isThreadResolved(t, model)).length
+  const undecided = live.reduce((n, t) => n + t.messages.reduce((k, m) => k + (m.changes?.filter(isUndecided).length ?? 0), 0), 0)
   return { unresolved, undecided }
 }
