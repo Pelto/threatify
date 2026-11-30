@@ -202,72 +202,91 @@ Every boundary, element, flow, principal, threat and existing control needs at l
   by: user
 ```
 
-## Proposals
+## Replies and changes
 
-After the first draft, change the model only by writing `review/round-NN/proposal.yaml` for the pending round. `NN` is the round number from `await-review`, zero padded (`round-01`). The user accepts or rejects each item on the page and the server applies accepted ones.
+After the first draft, change the model only by attaching change items to a reply: `threatify reply <folder> <th-N|e-N> --file reply.md --changes changes.yaml`. `--changes` is a YAML list of change items. `reply` validates every item's ops against the current model and refuses the whole reply on any error. The user accepts or rejects each change on the page and the server applies accepted ones. The server assigns change ids (`ch-N`), so items carry no `id`.
 
 ```yaml
-round: 2
-message: Short summary for the user    # optional
-items:
-  - id: c1                  # unique within the proposal
-    kind: change
-    reason: Orders function is in the VPC per infra/network.ts:40
-    comment: cm-3           # optional: the comment id it answers
-    ops:
-      - op: add             # add | update | remove
-        entity: element     # boundary | element | flow | principal | threat | mitigation
-        value:              # the full entity
-          id: queue
-          name: Orders queue
-          kind: store
-          c4: container
-          boundary: aws-prod
-          evidence:
-            - kind: file
-              ref: acme/orders-api/infra/queue.ts:3-9
-      - op: update
-        entity: element
-        id: orders-fn       # update merges `set` into the entity. `id` itself cannot be changed
-        set:
-          principal: orders-role
-      - op: update
-        entity: scope       # scope updates have no id
-        set:
-          environment: staging
-      - op: remove
-        entity: flow
-        id: f9
-  - id: p1
-    kind: pushback          # no ops needed (use `ops: []`)
-    reason: The IaC contradicts the comment
-    comment: cm-4
-    ops: []
-    message: Orders function is in the VPC. infra/orders.ts:21 sets vpc and subnets, and the deployed config agrees.
-    evidence:               # required, at least one
-      - kind: file
-        ref: acme/orders-api/infra/orders.ts:21
+- kind: change
+  reason: Orders function is in the VPC per infra/network.ts:40
+  ops:
+    - op: add             # add | update | remove
+      entity: element     # boundary | element | flow | principal | threat | mitigation
+      value:              # the full entity
+        id: queue
+        name: Orders queue
+        kind: store
+        c4: container
+        boundary: aws-prod
+        evidence:
+          - kind: file
+            ref: acme/orders-api/infra/queue.ts:3-9
+    - op: update
+      entity: element
+      id: orders-fn       # update merges `set` into the entity. `id` itself cannot be changed
+      set:
+        principal: orders-role
+    - op: update
+      entity: scope       # scope updates have no id
+      set:
+        environment: staging
+    - op: remove
+      entity: flow
+      id: f9
+- kind: pushback          # no ops needed (use `ops: []`)
+  reason: The IaC contradicts the message
+  ops: []
+  message: Orders function is in the VPC. infra/orders.ts:21 sets vpc and subnets, and the deployed config agrees.
+  evidence:               # required, at least one
+    - kind: file
+      ref: acme/orders-api/infra/orders.ts:21
 ```
 
 Rules:
-- Item `id` is required and unique. `kind` is `change` or `pushback`. `reason` is required.
+- `kind` is `change` or `pushback`. `reason` and `ops` are required. No other keys are allowed.
 - A `pushback` requires `message` and at least one `evidence` entry. It may carry `ops`: they are applied only if the user overrides the pushback.
 - Add ops carry the whole entity and must satisfy the schema above, including evidence. Remove ops are shown as ghosts in the page preview.
 - A removed entity must not leave dangling references. Remove or update referrers in the same item.
 - `update` merges `set` into the existing entity (replacing the keys it names). Include the whole list when you change a list.
 - Ids are immutable: `update` cannot change `id`.
 - `scope` supports `update` only.
+- A reply is markdown, at most 20,000 characters, and is refused if it looks like it contains a secret.
+- To answer a stage event (`e-N`), reply to it: the reply posts in that stage's thread and the event stays open until a reply with `--final`. Replying to a thread (`th-N`) answers all its pending items.
+- Stage items to add (threats, mitigations) are `add` ops, one change item per entity.
 
 ### Decisions
 
-The server writes `review/round-NN/decisions.json` when the user decides. You read it as `previousDecisions` from `await-review`:
+The user decides each change on the page. An accepted change applies its ops. A rejected change applies nothing. A pushback is never applied unless overridden: an override applies the pushback's `ops` and appends an `asserted` evidence entry carrying the user's reason to each added or updated entity (mitigations have no `evidence` field, so an override that touches one adds none). The decision shows up in the thread's `history` the next time you receive that thread. A rejected change means the user disagreed: do not re-send it unchanged. An overridden pushback means the user asserted it: accept the new state.
+
+If a decision no longer applies (an earlier accept changed the model), the server refuses it, marks the change stale and delivers it as a `stale` item. Answer it with a replacement change or an explanation.
+
+## await-review output
+
+`threatify await-review <folder> [--timeout s] [--new]` prints one JSON line.
 
 ```json
-{ "round": 2, "decidedAt": "2026-11-29T12:00:00.000Z",
-  "decisions": [ { "item": "c1", "decision": "accept" },
-                 { "item": "p1", "decision": "override", "reason": "Deployed with a different config last week" } ] }
+{
+  "status": "pending",
+  "stage": "mitigations",
+  "threads": [
+    {
+      "thread": "th-3",
+      "target": { "type": "threat", "id": "T3" },
+      "history": [ { "id": "m-5", "author": "user", "at": "2026-11-29T12:00:00.000Z", "text": "Is this reachable from the internet?", "explain": false } ],
+      "pending": [
+        { "type": "message", "id": "m-7", "text": "How would this attack materialize?", "explain": true },
+        { "type": "stale", "change": "ch-4", "error": "element orders-fn does not exist", "kind": "change", "reason": "Move the function into the VPC", "ops": [] },
+        { "type": "triage", "id": "m-9", "text": "You marked this Mitigate" }
+      ]
+    }
+  ],
+  "stages": [ { "event": "e-2", "toStage": "mitigations" } ]
+}
 ```
 
-- `decision` is `accept`, `reject` or `override`. `override` is valid only on a pushback and always carries a reason.
-- An accepted change applies its ops. A rejected change applies nothing.
-- A pushback is never applied unless overridden. An override applies the pushback's `ops` and appends an `asserted` evidence entry carrying the user's reason to each added or updated entity. Mitigations have no `evidence` field, so an override that touches a mitigation adds no asserted evidence.
+- `stage`: `model`, `threats`, `mitigations` or `done`.
+- `threads[]`: `thread` (reply to it), `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` with `x`/`y`, or `stage` with a `stage` name), `history` (every earlier message in the thread: `author` is `user`, `agent` or `event`; agent messages carry their `changes` with any `decision`), and `pending`.
+- `pending[]` items: `message` (`id`, `text`, `explain`), `stale` (`change`, `error`, `kind`, `reason`, `ops`, and `message` for a pushback), `triage` (`id`, `text`; mitigations stage only).
+- `stages[]`: `event` (reply to it, finishing with `--final`) and `toStage`.
+- Items stay in the output until you reply to them. `--new` returns only items not yet picked up.
+- `{"status":"timeout"}` exits `2`. With `--timeout 0` and nothing waiting: `{"status":"none"}`, exit `0`. While the draft is open: exit `1`.

@@ -12,18 +12,19 @@ You produce a snapshot threat model of what exists now, as a folder of plain fil
 Call it as `<skill dir>/../../bin/threatify`, where `<skill dir>` is the "Base directory for this skill" path you were given when this skill loaded. Resolve it to an absolute path once and reuse it. Below, `threatify` means that path.
 
 - The first call builds the package (`npm ci` and `npm run build`, progress on stderr). It may take several minutes. Node 22 or newer is required. Do not interrupt it. Run `threatify --help` once first, with a long Bash tool timeout (10 minutes, `timeout: 600000`), so the build finishes before you rely on the CLI.
-- Exit codes: `0` ok, `1` errors (read the output and fix), `2` `await-review` timed out.
+- Exit codes: `0` ok, `1` errors (read the output and fix), `2` `await-review` timed out. `await-review --timeout 0` with nothing waiting prints `{"status":"none"}` and exits `0`.
 - `<folder>` below is the model folder, e.g. `security/threat-models/2026-11-29-orders-api`.
 
 | Command | Use |
 |---|---|
 | `threatify init` | create `threatify.yaml` (and git-ignore `threatify.local.yaml`) |
 | `threatify new <slug>` | create the dated model folder, prints its path |
-| `threatify validate <folder>` | check schema, references, evidence and the pending proposal. Prints `error`/`warning` lines |
+| `threatify validate <folder>` | check schema, references and evidence. Prints `error`/`warning` lines |
 | `threatify serve <folder>` | start the workspace, prints `{"url","port","pid"}` |
 | `threatify progress <folder> "<finding>" [--ids a,b]` | log a drafting finding to the page's feed. `--ids` highlights those model items |
 | `threatify progress <folder> "<summary>" --done` | end the draft: validates the model (refuses on errors) and opens it for review |
-| `threatify await-review <folder> --timeout 540` | block until the user submits, prints one JSON line |
+| `threatify await-review <folder> [--timeout 540] [--new]` | block until the user has something for you (messages, stage changes, triage, stale changes), prints one JSON line. `--new` skips items you already picked up |
+| `threatify reply <folder> <th-N\|e-N> --file <md\|-> [--changes <yaml>] [--final]` | answer a thread or a stage event with markdown, optionally attaching changes to the model. `--final` on `e-N` marks the stage event answered |
 | `threatify render <folder>` | write `README.md` and `diagram.svg`. Refuses if the model has errors |
 | `threatify stop <folder>` | stop the workspace server |
 
@@ -33,9 +34,9 @@ Read these before you start. They are what separates a useful model from noise.
 
 1. **Evidence on everything.** Every boundary, element, flow, principal, threat and existing control has at least one evidence entry, of one of four kinds: `file`, `resource`, `verified`, `asserted`. Formats and examples are in `references/schema.md`. `file` refs are `org/repo/path:line` or `org/repo/path:start-end`, and `org/repo` must be in `scope.repos` with a commit. Repo names are exactly `org/repo` (two parts): GitLab subgroups are not supported yet.
 2. **Never invent evidence.** Cite a file and line only after you read that line at the snapshot commit. Record a `verified` entry only for a check you actually ran or the user actually did. If you cannot back a claim, ask the user and record `asserted` with their reason.
-3. **Validate after every write.** Run `threatify validate <folder>` after every write to `model.yaml` or a proposal. Fix all errors before continuing. Treat `possible-secret` warnings as errors.
-4. **Edit `model.yaml` directly only for the first draft** (until `progress --done`). After that, all changes go through a proposal: write `review/round-NN/proposal.yaml` for the pending round, then run `validate` (it also checks the pending proposal). Never touch `README.md` or `diagram.svg`. They are generated.
-5. **Push back, never silently comply.** If a user comment contradicts the evidence (the comment says the function is outside the VPC, the IaC says it is inside), write a `pushback` item quoting the evidence. The user may override it on the page with a reason. Do not apply the change yourself, and do not argue again once they override.
+3. **Validate after every write.** Run `threatify validate <folder>` after every write to `model.yaml`. `reply` checks the changes you attach against the current model and refuses a broken one. Fix all errors before continuing. Treat `possible-secret` warnings as errors.
+4. **Edit `model.yaml` directly only for the first draft** (until `progress --done`). After that, change the model only through `reply --changes`: the user accepts or rejects each change on the page and the server applies it. Never touch `README.md` or `diagram.svg`. They are generated.
+5. **Push back, never silently comply.** If a user message contradicts the evidence (the message says the function is outside the VPC, the IaC says it is inside), attach a `pushback` item quoting the evidence. The user may override it on the page with a reason. Do not apply the change yourself, and do not argue again once they override.
 6. **Check existing controls first.** Before you raise a threat, look for controls that already cover it (config, IAM conditions, WAF, validation in code, network placement). If they cover it, record the threat with status `mitigated`, list them in `existingControls` with evidence, and move on. Do not leave covered threats open.
 7. **No generic STRIDE filler.** No "an attacker could spoof X" per arrow. Each threat names a concrete element, flow or boundary, describes the attack in terms of this system in `narrative`, cites the code or IaC it rests on, and carries likelihood and impact. Set `checklistRef` when a checklist item prompted it. Fewer, specific, evidenced threats beat many vague ones.
 8. **Cloud access is read-only.** Follow `references/cloud-readonly.md`. Name the profile and account to the user before the first call. Redact secrets, env var values, tokens and connection strings to `«redacted»`, and store only the excerpt that supports the claim.
@@ -77,89 +78,107 @@ Build `model.yaml` in passes and report as you go. The page reloads on every wri
 - [ ] Progress messages are one short sentence the user can read at a glance. Name the thing and where it came from: `"Found public REST API orders-api (infra/api.tf:12)"`, `"Lambda orders-fn runs inside the VPC (deployed config matches IaC)"`. They follow rule 8: no secrets, values or tokens. `progress` refuses text that looks like a secret.
 - [ ] Warnings: investigate each. `unverifiable` means the repo is not cloned locally and is acceptable, but if `validate` reports many of them, set `path` on each repo in `scope.repos` (or in `threatify.local.yaml`) so they get verified.
 - [ ] **Finish the draft:** `threatify progress <folder> "Draft complete: <n> elements, <n> flows, <n> boundaries" --done`. It validates first and refuses while the model has errors. Only then can the user submit, and only then will `await-review` wait (it exits `1` while the draft is open).
-- [ ] Ask for feedback in the terminal in one or two lines: the draft is ready on the page, review the diagram on the Model tab, pin comments on anything wrong or missing, then click "Send to agent" (or "Model looks right → Threats").
+- [ ] Ask for feedback in the terminal in one or two lines: the draft is ready on the page, review the diagram on the Model tab, start a thread on anything wrong or missing (each message goes to you as soon as it is posted), then use the stage button to move on to Threats when the model looks right.
 
-### 4. Model review loop (stage: model)
+### 4. The review loop
 
-Once review starts (the first submission), `progress` is closed: further changes go through proposals.
+Once review starts, `progress` is closed. The user talks to you in threads on the page (one per element, flow, boundary, threat, mitigation or canvas pin, plus one per stage), and everything they send queues up for you. Change the model only through `reply --changes` (rule 4).
 
-Repeat until the user moves to Threats:
+Repeat until the review is done:
 
-- [ ] Run `threatify await-review <folder> --timeout 540` with a Bash tool timeout above 540 seconds (for example `timeout: 590000`), or run it in the background if your harness supports background commands that notify on exit, and wait for the notification. See "Reading a submission" below.
-- [ ] Handle the submission (below). A `comments` round gets a proposal. Every submitted round gets a `proposal.yaml`, including stage changes (steps 5, 7 and 8).
-- [ ] Write `<folder>/review/round-NN/proposal.yaml`, where `NN` is the `round` number from the submission, zero padded (`round: 2` is `round-02`). Format in `references/schema.md`, "Proposals".
-- [ ] Run `threatify validate <folder>`. Fix errors in the proposal.
-- [ ] Tell the user in one line that the proposal is on the page, then await again.
+- [ ] Run `threatify await-review <folder> --timeout 540` with a Bash tool timeout above 540 seconds (for example `timeout: 590000`), or run it in the background if your harness supports background commands that notify on exit, and wait for the notification. See "Reading await-review" below.
+- [ ] Answer **every** item it returned with `threatify reply`, then await again. Answer thread items before stage items. A thread reply answers all of that thread's pending items at once. Items you do not answer come back on the next call.
+- [ ] Write the reply as a short markdown file and run `threatify reply <folder> th-N --file reply.md` (use `--file -` for stdin). Add `--changes changes.yaml` when the model should change (format in `references/schema.md`, "Replies and changes"). `reply` refuses a reply whose changes do not validate, prints the errors and exits `1`: fix them and send again.
+- [ ] Tell the user in one line that the reply is on the page, then await again.
 
-### 5. Threats (stage: threats)
+### 5. Model stage (stage: model)
 
-You enter this stage when a submission has `type: "stage-change"` and `toStage: "threats"`. That submission still needs a proposal: the proposal carries the new threats as `add` ops. Do the work below, write `review/round-NN/proposal.yaml`, run `validate`, and await again.
+Answer the user's messages as in step 4. The user moves on with the Threats button, which queues a stage event. If `await-review` times out repeatedly, check that the server still runs (`threatify serve <folder>` is idempotent and prints the URL again) and tell the user where to find it.
+
+### 6. Threats (stage: threats)
+
+You enter this stage when `await-review` returns a stage item with `toStage: "threats"`. Answer it in the stage thread with `threatify reply <folder> e-N`: the new threats go in as `add` changes, one item per threat, each with a short `reason`. Work incrementally (see "Stage work is incremental").
 
 - [ ] Read `references/checklists/core.md`, plus the checklist for each provider in the model (`aws.md`, `azure.md`, `gcp.md`).
 - [ ] Sweep the model as `core.md` describes: STRIDE per element kind, extra care at boundary-crossing flows and auth checkpoints, and the cross-cutting themes. Add the provider checklist items that apply.
 - [ ] For each candidate, apply rules 6 and 7: look for existing controls first, then write a specific, evidenced threat. Status `mitigated` if controls cover it, otherwise `open`. Use `T1`, `T2`, ... ids that do not clash with existing ones.
-- [ ] Put the threats in the proposal as `add` ops, one item per threat with a short `reason`.
+- [ ] If the user revisits the stage (forward again after Return), add only what is missing. Do not re-sweep.
 
-### 6. Threat triage loop (stage: threats)
-
-- [ ] The user sets a status on each threat on the page (`mitigate`, `accepted`, `not-applicable`, or leaves `open`) with a rationale for accepted and not-applicable, and may comment. Their triage arrives in the submission's `triage` array, and the server has already applied it to `model.yaml`. Read it from the submission. Do not re-apply it, and do not write ops for it.
-- [ ] Respond to comments with proposal items (change or pushback), exactly as in step 4. Await again.
+The user sets a status on each threat on the page (`mitigate`, `accepted`, `not-applicable`, or leaves `open`) with a rationale for accepted and not-applicable. The server applies that to `model.yaml` itself. Do not re-apply it and do not write ops for it. Respond to messages in a threat's thread as in "Responding to messages".
 
 ### 7. Mitigations (stage: mitigations)
 
-You enter this stage on a `stage-change` submission with `toStage: "mitigations"`. It also needs a proposal, carrying the mitigations as `add` ops.
+You enter this stage on a stage item with `toStage: "mitigations"`. Answer it in the stage thread with the mitigations as `add` changes, incrementally.
 
 - [ ] For every threat with status `mitigate`, propose a mitigation (`M1`, `M2`, ...): `threats` (the ids), `targets`, a `description`, a concrete `change` sketch naming the files and IaC or code to change, and `priority`. Each mitigation should map cleanly onto a ticket. Mitigations have no `evidence` field.
-- [ ] Write the proposal, run `validate`, await again, and handle comments as in step 4. A `mitigate` threat with no mitigation gives an `unmitigated` warning: resolve it.
+- [ ] A `mitigate` threat with no mitigation gives an `unmitigated` warning: resolve it.
+- [ ] **Triage items.** In this stage, when the user changes a threat's status to or from `mitigate`, a `triage` item arrives in that threat's thread. Add the mitigation (an `add` change) for a threat now marked `mitigate`, remove the mitigation (a `remove` change, plus updates to anything that referenced it) for one no longer marked, or reply briefly if nothing needs to change.
 
-### 8. Finish
+### 8. Finish (stage: done)
 
-You get a `stage-change` submission with `toStage: "done"`. Like every round, it gets a proposal.
+You get a stage item with `toStage: "done"`.
 
-- [ ] Write `<folder>/review/round-NN/proposal.yaml` as the empty proposal: `round: <NN>`, a short `message`, and `items: []`. For example:
-
-  ```yaml
-  round: 4
-  message: Review complete, rendering the final document
-  items: []
-  ```
-
-  This is required: it releases the page from the waiting state. Write it before `render`.
-- [ ] Run `threatify validate <folder>`. Fix any errors with the user. `render` refuses to run while the model has errors, because it validates the model.
+- [ ] Reply to the event with a short final message and no changes: `threatify reply <folder> e-N --file final.md --final`. This is required: it releases the page from the waiting state. Do it before `render`.
+- [ ] Run `threatify validate <folder>`. Fix any errors with the user. `render` refuses to run while the model has errors.
 - [ ] Run `threatify render <folder>`. It writes `README.md` and `diagram.svg`.
 - [ ] Run `threatify stop <folder>`.
 - [ ] Summarise in the terminal: the folder path, counts by status (`open`, `mitigated`, `mitigate`, `accepted`, `not-applicable`), the number of mitigations, and the top open items (high impact first). Mention that ticketing is up to the user: each mitigation in `model.yaml` and the README is self-contained, so offer to file them through whatever tracker is connected.
 
-## Reading a submission
+## Reading await-review
 
 `await-review` prints one JSON line.
 
 ```json
-{"status":"submitted","round":2,"stage":"model","type":"comments","comments":[{"id":"cm-1","target":{"type":"element","id":"orders-fn"},"text":"This is not in the VPC"}],"triage":[],"previousDecisions":[{"item":"c1","decision":"accept"}]}
+{"status":"pending","stage":"model","threads":[{"thread":"th-3","target":{"type":"element","id":"orders-fn"},"history":[],"pending":[{"type":"message","id":"m-7","text":"This is not in the VPC","explain":false}]}],"stages":[]}
 ```
 
-- `status: "timeout"` with exit code `2`: nothing was submitted. Run the same command again. Repeat as long as the user may still be reviewing. If several rounds in a row time out, check that the server still runs (`threatify serve <folder>` is idempotent and prints the URL again) and tell the user where to find it.
-- `round`: the round number. Your proposal goes in `review/round-NN/proposal.yaml` with that number, and the proposal's own `round` field must equal it (`validate` reports `proposal-round-mismatch` otherwise).
-- `stage`: the stage the user was in (`model`, `threats`, `mitigations`, `done`). `type` is `comments` or `stage-change`. `toStage` is present on a stage change.
-- `comments[]`: each has an `id`, a `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation` or `canvas`, with an `id`, or `x`/`y` for the canvas) and the `text`. Answer every comment: a change item, a pushback item, or a short `reason` saying why no change is needed. Put the comment id in the item's `comment` field.
-- `triage[]`: `{threat, status, rationale?}` decisions the user made. Already applied by the server.
-- `previousDecisions[]`: the user's decisions on your last round's items. Read them: a rejected item means the user disagreed, so do not re-propose it unchanged. An overridden pushback means the user asserted it: accept the new state.
+- `status: "timeout"` with exit code `2`: nothing arrived. Run the same command again. Repeat as long as the user may still be reviewing. With `--timeout 0` and nothing waiting you get `{"status":"none"}` and exit `0`. It exits `1` while the draft is still open.
+- `stage`: the current stage (`model`, `threats`, `mitigations`, `done`).
+- `threads[]`: one group per thread with something pending. `thread` is the id (`th-N`) you reply to, `target` is what it is about (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` or `stage`), and `history` holds every earlier message in the thread, so you have the context.
+- `threads[].pending[]`, each of these needs an answer:
+  - `message`: a user message, with `explain: true` when it is one of the fixed Explain questions (see "Explain answers").
+  - `stale`: a change you proposed that no longer applies because the model moved on. It carries the `error`, and its `kind`, `reason`, `ops` (and `message` for a pushback). Send a replacement change, or explain why none is needed.
+  - `triage`: the user changed a threat's status to or from `mitigate` in the mitigations stage (see step 7).
+- `stages[]`: `{event, toStage}`. Answer with `reply <folder> <event>`.
 
-Before answering comments, re-read the current `model.yaml`: the server may have applied decisions since you last looked.
+Before answering, re-read the current `model.yaml`: the server may have applied decisions since you last looked.
 
-## Responding to comments
+## Responding to messages
 
-For each comment, decide:
+For each user message, decide:
 
-1. **The comment is right or the model was incomplete.** Check the code or cloud if needed. Write a `change` item with ops and evidence for anything you add. If the user knows something that nothing in code or cloud shows, add `asserted` evidence with their reason.
-2. **The comment contradicts the evidence.** Write a `pushback` item: `message` explaining, `evidence` with the entries that contradict the comment (file refs you have read, or a fresh read-only check). Offer the correction the user probably wanted as `ops` only if they override. See rule 5.
-3. **The comment is a question or needs nothing changed.** Write a `change` item with `ops: []` and an informative `reason`.
+1. **The message is right or the model was incomplete.** Check the code or cloud if needed. Attach a `change` item with ops and evidence for anything you add. If the user knows something that nothing in code or cloud shows, add `asserted` evidence with their reason.
+2. **The message contradicts the evidence.** Attach a `pushback` item: `message` explaining, `evidence` with the entries that contradict the message (file refs you have read, or a fresh read-only check). Offer the correction the user probably wanted as `ops` only if they override. See rule 5.
+3. **The message is a question or needs nothing changed.** Just answer in the reply text, with no change item.
 
-Keep the proposal small and each item self-explanatory: the user accepts or rejects item by item on a diff.
+Keep the changes small and each item self-explanatory: the user accepts or rejects them one by one on a diff. Undecided changes block nothing.
+
+## Reply style
+
+- Short markdown. Lead with the answer. Quote file refs and values, not whole files.
+- Use mermaid for attack paths (a `sequenceDiagram`) and for before/after of a change (a `flowchart`). Keep each diagram small, a handful of nodes. Never redraw the whole model.
+- Follow rule 8: no secrets, values or tokens. `reply` refuses text that looks like a secret. A reply is at most 20,000 characters.
+
+## Explain answers
+
+The page has an Explain button on every thread except canvas pins and stage threads. It arrives as a `message` with `explain: true` and one of these fixed questions. Answer in the reply. An explanation stays in the thread: do not write it into the model unless the user asks, and then it comes back as a normal change.
+
+- **Threat** ("How would this attack materialize?"): a concrete, step-by-step scenario grounded in the evidence: the entry point, what the attacker needs first (prerequisites), each hop, and the outcome. Cite the file or resource for each hop. Add a mermaid `sequenceDiagram` where the hops between actors help.
+- **Mitigation** ("How does this change stop the attack, and what does it leave uncovered?"): at which hop of the attack path it breaks it, how, and what remains: residual risk and attacks it does not touch. A before/after `flowchart` can help.
+- **Element, flow or boundary** ("What is this, how does it work here, and what about it matters for security?"): what it is in this system (from the code and IaC, not a generic definition), how it connects to its neighbours, and the security-relevant parts: trust, auth, data, exposure, and any threats that rest on it.
+
+## Stage work is incremental
+
+A stage item stays unanswered until you reply to it with `--final`. Do not wait until the sweep is complete to post.
+
+- Post the threats (or mitigations) in several `threatify reply <folder> e-N --file part.md --changes part.yaml` calls as you sweep (for example one per element or checklist area), so they appear on the page while you work. Each call posts in the stage thread.
+- Between those calls run `threatify await-review <folder> --new --timeout 0`. It returns only items you have not picked up yet, or `{"status":"none"}`. Answer what it returns first (thread items before stage items): a quick question waits for one pass, not the whole stage.
+- The last call carries `--final`.
+- A newer stage event supersedes an unanswered one: it is no longer delivered, so answer the latest.
 
 ## Reference files
 
-- `references/schema.md`: every `model.yaml` field and enum, the four evidence kinds, the proposal and decision formats.
+- `references/schema.md`: every `model.yaml` field and enum, the four evidence kinds, the reply and change-item format, and the `await-review` output.
 - `references/discovery.md`: where components, boundaries and principals live per IaC stack, per-environment config, cross-repo signals.
 - `references/cloud-readonly.md`: allowed and forbidden cloud commands, redaction.
 - `references/checklists/core.md`, `aws.md`, `azure.md`, `gcp.md`: design-level threat checklists. Item ids such as `AWS-APIGW-01` go in `checklistRef`.
