@@ -41,15 +41,18 @@ export function register(program: Command): void {
       let touched = 0
       for (;;) {
         if (Date.now() - touched >= TOUCH_MS) {
-          await touchListening(folder)
+          await touchListening(folder).catch(() => undefined)
           touched = Date.now()
         }
         const f = await readThreads(folder)
         const pending = pendingItems(f, { newOnly: opts.new === true })
         if (pending.threads.length > 0 || pending.stages.length > 0) {
-          await markPickedUp(folder, pending)
           const line = JSON.stringify({ status: 'pending', stage: currentStage(f), threads: pending.threads, stages: pending.stages })
-          process.stdout.write(`${line}\n`, () => process.exit(0))
+          // Print first, mark after: if the write fails or we are killed, the items stay unmarked and a later `--new` call still delivers them.
+          process.stdout.write(`${line}\n`, async err => {
+            if (!err) await markPickedUp(folder, pending).catch(() => undefined) // plain await-review re-delivers unmarked items anyway
+            process.exit(err ? 1 : 0)
+          })
           return
         }
         if (Date.now() >= deadline) {
