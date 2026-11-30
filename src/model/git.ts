@@ -27,12 +27,18 @@ async function git(repoPath: string, args: string[]): Promise<string> {
   return stdout
 }
 
-export async function isGitWorkTree(repoPath: string): Promise<boolean> {
-  try {
-    return (await git(repoPath, ['rev-parse', '--is-inside-work-tree'])).trim() === 'true'
-  } catch {
-    return false
-  }
+/** Memoized per path while it is a work tree (a negative answer is not kept: the checkout may appear later). */
+export function isGitWorkTree(repoPath: string): Promise<boolean> {
+  return cached(['isGitWorkTree', repoPath], async () => {
+    try {
+      return (await git(repoPath, ['rev-parse', '--is-inside-work-tree'])).trim() === 'true'
+    } catch {
+      return false
+    }
+  }).then(yes => {
+    if (!yes) cache.delete(JSON.stringify(['isGitWorkTree', repoPath]))
+    return yes
+  })
 }
 
 export function hasCommit(repoPath: string, sha: string): Promise<boolean> {
