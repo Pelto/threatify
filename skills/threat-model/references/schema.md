@@ -285,8 +285,8 @@ If a decision no longer applies (an earlier accept changed the model), the serve
 ```
 
 - `stage`: `model`, `threats`, `mitigations` or `done`.
-- `threads[]`: `thread` (reply to it), `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` with `x`/`y`, or `stage` with a `stage` name), `history` (every earlier message in the thread: `author` is `user`, `agent` or `event`; agent messages carry their `changes` with any `decision`), and `pending`.
+- `threads[]`: `thread` (reply to it), `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` with `x`/`y`, or `stage` with a `stage` name), `history` (every message in the thread that is not itself pending: `author` is `user`, `agent` or `event`; agent messages carry their `changes` with any `decision`), and `pending`.
 - `pending[]` items: `message` (`id`, `text`, `explain`), `stale` (`change`, `error`, `kind`, `reason`, `ops`, and `message` for a pushback), `triage` (`id`, `text`; mitigations stage only).
 - `stages[]`: `event` (reply to it, finishing with `--final`) and `toStage`.
-- Items stay in the output until you reply to them. `--new` returns only items not yet picked up.
+- Items stay in the output until you reply to them. `--new` returns only items not yet picked up, plus unanswered stale changes, which are always returned (they carry no pickup mark).
 - `{"status":"timeout"}` exits `2`. With `--timeout 0` and nothing waiting: `{"status":"none"}`, exit `0`. While the draft is open: exit `1`.

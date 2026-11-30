@@ -87,7 +87,7 @@ Once review starts, `progress` is closed. The user talks to you in threads on th
 Repeat until the review is done:
 
 - [ ] Run `threatify await-review <folder> --timeout 540` with a Bash tool timeout above 540 seconds (for example `timeout: 590000`), or run it in the background if your harness supports background commands that notify on exit, and wait for the notification. See "Reading await-review" below.
-- [ ] Answer **every** item it returned with `threatify reply`, then await again. Answer thread items before stage items. A thread reply answers all of that thread's pending items at once. Items you do not answer come back on the next call.
+- [ ] Answer **every** item it returned with `threatify reply`, then await again. Answer thread items before stage items. A thread reply answers all of that thread's pending items at once. Items you do not answer come back on the next plain `await-review` (`--new` skips items already picked up, except stale changes).
 - [ ] Write the reply as a short markdown file and run `threatify reply <folder> th-N --file reply.md` (use `--file -` for stdin). Add `--changes changes.yaml` when the model should change (format in `references/schema.md`, "Replies and changes"). `reply` refuses a reply whose changes do not validate, prints the errors and exits `1`: fix them and send again.
 - [ ] Tell the user in one line that the reply is on the page, then await again.
 
@@ -134,7 +134,7 @@ You get a stage item with `toStage: "done"`.
 
 - `status: "timeout"` with exit code `2`: nothing arrived. Run the same command again. Repeat as long as the user may still be reviewing. With `--timeout 0` and nothing waiting you get `{"status":"none"}` and exit `0`. It exits `1` while the draft is still open.
 - `stage`: the current stage (`model`, `threats`, `mitigations`, `done`).
-- `threads[]`: one group per thread with something pending. `thread` is the id (`th-N`) you reply to, `target` is what it is about (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` or `stage`), and `history` holds every earlier message in the thread, so you have the context.
+- `threads[]`: one group per thread with something pending. `thread` is the id (`th-N`) you reply to, `target` is what it is about (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` or `stage`), and `history` holds every message in the thread that is not itself pending, so you have the context.
 - `threads[].pending[]`, each of these needs an answer:
   - `message`: a user message, with `explain: true` when it is one of the fixed Explain questions (see "Explain answers").
   - `stale`: a change you proposed that no longer applies because the model moved on. It carries the `error`, and its `kind`, `reason`, `ops` (and `message` for a pushback). Send a replacement change, or explain why none is needed.
