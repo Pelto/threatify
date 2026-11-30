@@ -12,18 +12,26 @@ let folder: string
 let stop: (() => void) | undefined
 let url: string
 
-async function awaitReview(): Promise<{ code: number; out: any }> {
-  try {
-    const { stdout } = await run(process.execPath, [cli, 'await-review', folder, '--timeout', '10'])
-    return { code: 0, out: JSON.parse(stdout) }
-  } catch (e: any) {
-    return { code: e.code, out: e.stdout ? JSON.parse(e.stdout) : undefined }
-  }
+const node = (...args: string[]) => run(process.execPath, [cli, ...args])
+
+async function awaitReview(...extra: string[]): Promise<any> {
+  const { stdout } = await node('await-review', folder, '--timeout', '10', ...extra)
+  return JSON.parse(stdout)
 }
+
+/** `threatify reply <folder> <target> --file -` with the reply text on stdin. */
+async function reply(target: string, text: string, extra: string[] = []): Promise<any> {
+  const child = run(process.execPath, [cli, 'reply', folder, target, '--file', '-', ...extra])
+  child.child.stdin!.end(text)
+  return JSON.parse((await child).stdout)
+}
+
+const model = () => fs.readFile(path.join(folder, 'model.yaml'), 'utf8')
 
 test.beforeAll(async () => {
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'threatify-e2e-'))
   await fs.cp(example, folder, { recursive: true })
+  await node('progress', folder, 'Draft complete', '--done')
   const server = await startServe(folder)
   url = server.url
   stop = server.stop
@@ -34,74 +42,105 @@ test.afterAll(async () => {
   await fs.rm(folder, { recursive: true, force: true })
 })
 
-test('review loop: comment, proposal, decisions, stage change', async ({ page }) => {
+test('review loop on threads: reply with markdown, mermaid and changes; stage change; explain; mitigate', async ({ page }) => {
+  const problems: string[] = []
+  page.on('console', m => problems.push(`${m.type()}: ${m.text()}`))
+  page.on('pageerror', e => problems.push(`pageerror: ${e.message}`))
+
+  await page.setViewportSize({ width: 1400, height: 900 })
   await page.goto(url)
+  const side = page.locator('aside.side')
+  const inspector = side.locator('section', { hasText: 'Inspector' })
 
+  // 1. comment on an element
   await page.locator('[data-tf-id="orders-fn"]').click()
-  await page.getByRole('button', { name: 'Add comment on orders-fn' }).click()
-  await page.getByRole('textbox').fill('Orders λ is outside the VPC')
+  await inspector.getByRole('textbox', { name: 'Reply' }).fill('Orders λ is outside the VPC')
   await page.keyboard.press('Enter')
-  await page.getByRole('button', { name: /^Send to agent/ }).click()
-
   const first = await awaitReview()
-  expect(first.code).toBe(0)
-  expect(first.out.round).toBe(1)
-  expect(first.out.comments).toEqual([
-    expect.objectContaining({ target: { type: 'element', id: 'orders-fn' }, text: 'Orders λ is outside the VPC' }),
-  ])
+  expect(first.status).toBe('pending')
+  expect(first.threads[0].target).toEqual({ type: 'element', id: 'orders-fn' })
+  expect(first.threads[0].pending[0].text).toMatch(/Orders λ is outside the VPC/)
+  await expect(side.getByText('Agent is replying…')).toBeVisible()
 
-  const dir = path.join(folder, 'review/round-01')
-  await fs.mkdir(dir, { recursive: true })
+  // 2. agent reply: markdown, mermaid, one change
   await fs.writeFile(
-    path.join(dir, 'proposal.yaml'),
-    `round: 1
-message: Two items
-items:
-  - id: c1
-    kind: change
-    reason: Reflect the comment
-    ops:
-      - op: update
-        entity: element
-        id: orders-fn
-        set:
-          notable:
-            vpc: not attached to the VPC
-  - id: p1
-    kind: pushback
-    reason: The function is in the VPC
-    message: The function has VPC config attached
-    evidence:
-      - kind: verified
-        method: aws-cli
-        description: Checked the function VPC config
-        at: 2026-11-29T10:00:00Z
-    ops: []
+    path.join(folder, 'changes-1.yaml'),
+    `- kind: change
+  reason: Reflect the comment
+  ops:
+    - op: update
+      entity: element
+      id: orders-fn
+      set:
+        notable:
+          vpc: not attached to the VPC
 `,
   )
+  await reply(
+    first.threads[0].thread,
+    'The **VPC** config is missing.\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n',
+    ['--changes', path.join(folder, 'changes-1.yaml')],
+  )
+  await expect(side.locator('strong', { hasText: 'VPC' }).first()).toBeVisible()
+  await expect(side.locator('.thread svg').first()).toBeVisible()
+  await expect(side.getByRole('button', { name: 'Accept' })).toBeVisible()
+  expect(problems.filter(p => p.includes('Content Security Policy')), problems.join('\n')).toEqual([])
 
-  await expect(page.getByText('Proposal ready — review it')).toBeVisible()
-  await page.getByRole('button', { name: 'Accept all changes' }).click()
-  await page.getByRole('button', { name: 'Agree' }).click()
-  await page.getByRole('button', { name: 'Submit decisions' }).click()
+  // 3. accept the change
+  await side.getByRole('button', { name: 'Accept', exact: true }).click()
+  await expect.poll(model).toContain('not attached to the VPC')
+  await expect(side.getByText('Change accepted')).toBeVisible()
 
-  await expect(page.getByText('Waiting for you')).toBeVisible()
-  await expect.poll(() => fs.readFile(path.join(folder, 'model.yaml'), 'utf8')).toContain('not attached to the VPC')
-  await expect.poll(() => fs.stat(path.join(dir, 'decisions.json')).then(() => true, () => false)).toBe(true)
-
-  await page.getByRole('button', { name: 'Model looks right → Threats' }).click()
+  // 4. stage change to threats; agent answers the event with a new threat
+  await page.getByRole('button', { name: /^Model looks right → Threats/ }).click()
   const second = await awaitReview()
-  expect(second.code).toBe(0)
-  expect(second.out).toMatchObject({ type: 'stage-change', toStage: 'threats' })
+  expect(second.stages[0].toStage).toBe('threats')
+  await fs.writeFile(
+    path.join(folder, 'changes-2.yaml'),
+    `- kind: change
+  reason: New threat from the VPC finding
+  ops:
+    - op: add
+      entity: threat
+      value:
+        id: T9
+        title: Orders function reachable without network isolation
+        targets:
+          - orders-fn
+        stride:
+          - I
+        narrative: The function is not attached to the VPC so it reaches the internet directly.
+        evidence:
+          - kind: file
+            ref: acme/orders-api/infra/orders.ts:21
+        likelihood: med
+        impact: med
+        status: open
+`,
+  )
+  await reply(second.stages[0].event, 'Found one threat.', ['--changes', path.join(folder, 'changes-2.yaml'), '--final'])
+  await expect(page.getByText('Found one threat.')).toBeVisible()
+  await page.getByRole('button', { name: 'Accept', exact: true }).click()
+  const card = page.locator('[data-threat="T9"]')
+  await expect(card).toBeVisible()
+  await expect(card.locator('.thread')).toBeVisible()
 
-  // while the agent sweeps for threats the Threats tab says so, with an elapsed counter
-  const side = page.locator('.side')
-  await expect(side.getByRole('status')).toHaveText('Agent is identifying threats…')
-  await expect(side.getByText(/^\d+:\d\d elapsed$/)).toBeVisible()
-  await expect(page.locator('.stagebar .status')).toHaveText('Agent is identifying threats…')
+  // 5. explain the threat
+  await card.getByRole('button', { name: 'Explain' }).click()
+  const third = await awaitReview()
+  const item = third.threads.find((t: any) => t.target.id === 'T9').pending[0]
+  expect(item.explain).toBe(true)
+  expect(item.text).toMatch(/\S/)
+  await reply(third.threads.find((t: any) => t.target.id === 'T9').thread, 'It means exactly that.')
 
-  await fs.mkdir(path.join(folder, 'review/round-02'), { recursive: true })
-  await fs.writeFile(path.join(folder, 'review/round-02/proposal.yaml'), 'round: 2\nmessage: No new threats\nitems: []\n')
-  await expect(page.getByText('Proposal ready — review it')).toBeVisible()
-  await expect(side.getByRole('status')).toHaveCount(0)
+  // 6. triage: mitigate every open threat; the stage button unlocks
+  const next = page.getByRole('button', { name: /^Threats triaged → Mitigations/ })
+  await card.getByRole('button', { name: 'Mitigate' }).click()
+  await expect.poll(model).toMatch(/id: T9[\s\S]*?status: mitigate/)
+  for (const id of ['T1']) {
+    await page.locator(`[data-threat="${id}"]`).getByRole('button', { name: 'Mitigate' }).click()
+  }
+  await expect(next).toBeEnabled()
+
+  expect(problems.filter(p => p.includes('Content Security Policy')), problems.join('\n')).toEqual([])
 })
