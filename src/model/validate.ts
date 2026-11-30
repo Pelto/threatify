@@ -1,4 +1,4 @@
-import { findModelsRoot, loadConfig } from '../config/config.js'
+import { findModelsRoot, loadConfig, type Config } from '../config/config.js'
 import { applyItem } from '../proposal/apply.js'
 import type { ChangeItem } from '../proposal/schema.js'
 import { listRounds } from '../review/store.js'
@@ -13,9 +13,13 @@ const key = (i: Issue) => `${i.code}\0${i.path}\0${i.message}`
 type Entry = { path: string; item: ChangeItem }
 
 /** Applies every entry as accepted, in order; returns apply/integrity errors, else the evidence issues the result would add. */
-async function checkEntries(folder: string, model: Model, entries: Entry[], baseline: Issue[]): Promise<Issue[]> {
-  const root = await findModelsRoot(folder)
-  const config = await loadConfig(root)
+async function checkEntries(
+  folder: string,
+  { root, config }: { root: string; config: Config },
+  model: Model,
+  entries: Entry[],
+  baseline: Issue[],
+): Promise<Issue[]> {
   const at = new Date().toISOString()
   let next = model
   for (const { path, item } of entries) {
@@ -35,8 +39,9 @@ async function checkEntries(folder: string, model: Model, entries: Entry[], base
 /** Dry-runs thread-reply changes against the current model; paths read `changes.<index>...`. */
 export async function checkChanges(folder: string, model: Model, items: ChangeItem[]): Promise<Issue[]> {
   const root = await findModelsRoot(folder)
-  const baseline = await checkEvidence(model, folder, root, await loadConfig(root))
-  return checkEntries(folder, model, items.map((item, n) => ({ path: `changes.${n}`, item })), baseline)
+  const config = await loadConfig(root)
+  const baseline = await checkEvidence(model, folder, root, config)
+  return checkEntries(folder, { root, config }, model, items.map((item, n) => ({ path: `changes.${n}`, item })), baseline)
 }
 
 export async function validateFolder(folder: string, opts: { includeProposal?: boolean } = {}): Promise<Issue[]> {
@@ -63,7 +68,7 @@ export async function validateFolder(folder: string, opts: { includeProposal?: b
     }
     if (latest.proposal) {
       const entries = latest.proposal.items.map(item => ({ path: `items.${item.id}`, item }))
-      issues.push(...(await checkEntries(folder, model, entries, baseline)).map(prefix))
+      issues.push(...(await checkEntries(folder, { root, config }, model, entries, baseline)).map(prefix))
     }
   }
   return issues

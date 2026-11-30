@@ -183,9 +183,14 @@ test('reply refuses a secret, 20001 chars, and a change whose op targets a missi
   await postMessage(dir, el, { text: 'q' })
   const before = await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')
   const bad = { kind: 'change' as const, reason: 'r', ops: [{ op: 'update' as const, entity: 'element' as const, id: 'nope', set: {} }] }
-  for (const input of [{ text: 'password: hunter2hunter2' }, { text: 'x'.repeat(20_001) }, { text: 'ok', changes: [bad] }]) {
+  const cases: [{ text: string; changes?: (typeof bad)[] }, string][] = [
+    [{ text: 'password: hunter2hunter2' }, 'possible-secret'],
+    [{ text: 'x'.repeat(20_001) }, 'reply-too-long'],
+    [{ text: 'ok', changes: [bad] }, 'id-missing'],
+  ]
+  for (const [input, code] of cases) {
     const r = await reply(dir, 'th-1', input)
-    expect('ok' in r && r.ok === false && r.issues.length > 0).toBe(true)
+    expect('ok' in r && r.ok === false && r.issues.map(i => i.code)).toEqual([code])
   }
   expect(await fs.readFile(path.join(dir, 'review/threads.json'), 'utf8')).toBe(before)
   await expect(reply(dir, 'th-9', { text: 'x' })).rejects.toBeInstanceOf(NotFoundError)
@@ -257,16 +262,42 @@ test('a change that no longer applies becomes stale and is pending until the nex
   await postToThread(dir, 'th-1', { text: 'also' })
   expect(await reply(dir, 'th-1', { text: 'b', changes: [rename] })).toHaveProperty('message')
   expect(await decideChange(dir, 'ch-1', { decision: 'accept' })).toEqual({ ok: true })
+  const modelBefore = await fs.readFile(path.join(dir, 'model.yaml'), 'utf8')
   const s = await decideChange(dir, 'ch-2', { decision: 'accept' })
   expect(s).toMatchObject({ ok: false, stale: true })
+  expect(await fs.readFile(path.join(dir, 'model.yaml'), 'utf8')).toBe(modelBefore)
   const f = await readThreads(dir)
   expect(f.threads[0]!.messages.at(-1)!.text).toMatch(/^Change no longer applies: /)
   const stale = pendingItems(f).threads[0]!.pending.find(p => p.type === 'stale')
-  expect(stale).toMatchObject({ type: 'stale', change: 'ch-2' })
+  expect(stale).toMatchObject({ type: 'stale', change: 'ch-2', kind: 'change', reason: 'r', ops: rename.ops })
+  const hist = pendingItems(f).threads[0]!.history.map(m => m.id)
+  expect(hist).toContain('m-3')
+  expect(hist).toContain('m-5')
   expect(pendingItems(f, { newOnly: true }).threads).toHaveLength(1)
   await expect(decideChange(dir, 'ch-2', { decision: 'accept' })).rejects.toBeInstanceOf(ConflictError)
   await reply(dir, 'th-1', { text: 'sorry' })
   expect(pendingItems(await readThreads(dir)).threads).toEqual([])
+})
+
+const pushback = {
+  kind: 'pushback' as const, reason: 'r', message: 'm', evidence: [{ kind: 'file' as const, ref: 'acme/orders-api/src/orders/handler.ts:1' }],
+  ops: [{ op: 'add' as const, entity: 'flow' as const, value: { id: 'f6', from: 'authorizer-fn', to: 'orders-db', label: 'direct', evidence: [{ kind: 'file', ref: 'acme/orders-api/src/orders/handler.ts:1' }] } }],
+}
+
+test('decideChange override asserts evidence and logs the trimmed reason', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  expect(await reply(dir, 'th-1', { text: 'a', changes: [pushback] })).toHaveProperty('message')
+  expect(await decideChange(dir, 'ch-1', { decision: 'override', reason: '  I know  ' }, at(9))).toEqual({ ok: true })
+  const m = await loadModel(dir)
+  expect(m.ok && m.model.flows.find(x => x.id === 'f6')!.evidence.at(-1)).toMatchObject({ kind: 'asserted', reason: '  I know  ', by: 'user' })
+  expect((await readThreads(dir)).threads[0]!.messages.at(-1)).toMatchObject({ author: 'event', text: 'Override: I know' })
+})
+
+test('override on a change is refused', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'a', changes: [move] })
+  await expect(decideChange(dir, 'ch-1', { decision: 'override', reason: 'x' })).rejects.toBeInstanceOf(ConflictError)
+  expect((await readThreads(dir)).threads[0]!.messages[1]!.changes![0]!.decision).toBeUndefined()
 })
 
 test('triage requires a rationale for accepted', async () => {

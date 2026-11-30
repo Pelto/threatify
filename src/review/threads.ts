@@ -242,7 +242,7 @@ export type PendingThread = {
   history: Message[]
   pending: (
     | { type: 'message'; id: string; text: string; explain: boolean }
-    | { type: 'stale'; change: string; error: string }
+    | { type: 'stale'; change: string; error: string; kind: 'change' | 'pushback'; reason: string; ops: ChangeItem['ops']; message?: string }
     | { type: 'triage'; id: string; text: string }
   )[]
 }
@@ -258,24 +258,31 @@ export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): 
   const threads: PendingThread[] = []
   for (const t of f.threads) {
     const pending: PendingThread['pending'] = []
-    let first = Infinity
-    for (const [n, m] of t.messages.entries()) {
+    const pendingIds = new Set<string>()
+    for (const m of t.messages) {
       if (isAskedOfAgent(m) && fresh(m)) {
         pending.push(
           m.author === 'user'
             ? { type: 'message', id: m.id, text: m.text, explain: m.explain === true }
             : { type: 'triage', id: m.id, text: m.text },
         )
-        first = Math.min(first, n)
+        pendingIds.add(m.id)
       }
       for (const c of m.changes ?? []) {
         if (c.stale && !c.stale.answeredBy) {
-          pending.push({ type: 'stale', change: c.id, error: c.stale.error })
-          first = Math.min(first, n)
+          pending.push({
+            type: 'stale',
+            change: c.id,
+            error: c.stale.error,
+            kind: c.kind,
+            reason: c.reason,
+            ops: c.ops,
+            ...(c.kind === 'pushback' && c.message ? { message: c.message } : {}),
+          })
         }
       }
     }
-    if (pending.length) threads.push({ thread: t.id, target: t.target, history: t.messages.slice(0, first), pending })
+    if (pending.length) threads.push({ thread: t.id, target: t.target, history: t.messages.filter(m => !pendingIds.has(m.id)), pending })
   }
   const stages = f.events
     .filter(e => !e.answeredBy && !e.superseded && fresh(e))
@@ -405,7 +412,7 @@ export function decideChange(
     if (r.model !== loaded.model) await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(r.model))
     change.decision = { decision: d.decision, ...(d.reason ? { reason: d.reason } : {}), at }
     if (d.decision === 'accept') appendEvent(f, thread, 'Change accepted', at)
-    else if (d.decision === 'override') appendEvent(f, thread, `Override: ${d.reason}`, at)
+    else if (d.decision === 'override') appendEvent(f, thread, `Override: ${d.reason!.trim()}`, at)
     return { ok: true as const }
   })
 }
@@ -446,7 +453,8 @@ export type ThreadStatus = 'idle' | 'queued' | 'replying' | 'resolved'
 
 export function threadStatus(t: Thread, model: Model | null): ThreadStatus {
   if (t.target.type === 'threat') {
-    const threat = model?.threats.find(x => x.id === (t.target as { id: string }).id)
+    const target = t.target
+    const threat = 'id' in target ? model?.threats.find(x => x.id === target.id) : undefined
     if (threat) return threat.status !== 'open' ? 'resolved' : queueState(t)
   }
   return t.resolved ? 'resolved' : queueState(t)
