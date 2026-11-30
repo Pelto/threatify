@@ -124,3 +124,11 @@ button.link { border: 0; background: none; color: var(--accent); text-decoration
 .draft-log summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
 .draft-ready { border: 1px solid var(--ok); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
 .draft-ready p { margin: 4px 0 0; font-size: 13px; }
+.md { overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md pre { background: var(--bg-3); padding: 6px 8px; border-radius: 4px; overflow-x: auto; }
+.md code { font: 12px ui-monospace, monospace; }
+.md a { color: var(--accent); }
+.mermaid-block { overflow-x: auto; margin: 6px 0; }
+.mermaid-block svg { max-width: 100%; height: auto; }
+.mermaid-error { color: var(--error); font-size: 12px; margin: 4px 0; }
