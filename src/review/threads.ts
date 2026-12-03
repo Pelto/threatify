@@ -294,6 +294,53 @@ export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): 
   return { threads, stages }
 }
 
+export const HISTORY_LIMIT = 8
+
+type CompactOp = { op: 'add' | 'update' | 'remove'; entity: string; id?: string }
+type CompactChange = {
+  id: string
+  kind: 'change' | 'pushback'
+  reason: string
+  ops: CompactOp[]
+  message?: string
+  decision?: Decision
+  stale?: { error: string }
+}
+export type CompactMessage = { id: string; author: Message['author']; at: string; text: string; explain?: boolean; changes?: CompactChange[] }
+export type CompactThread = Omit<PendingThread, 'history'> & { history: CompactMessage[]; omitted?: number }
+
+const compactOp = (op: ChangeItem['ops'][number]): CompactOp => {
+  const id = op.op === 'add' ? addedId(op) : 'id' in op ? op.id : undefined
+  return { op: op.op, entity: op.entity, ...(id !== undefined ? { id } : {}) }
+}
+
+/** The output form of a pending thread for the agent: the last `HISTORY_LIMIT` history messages, change ops reduced to op/entity/id, bookkeeping dropped. */
+export function compactHistory(t: PendingThread, limit = HISTORY_LIMIT): CompactThread {
+  const kept = t.history.slice(-limit)
+  const omitted = t.history.length - kept.length
+  const history = kept.map((m): CompactMessage => ({
+    id: m.id,
+    author: m.author,
+    at: m.at,
+    text: m.text,
+    ...(m.explain ? { explain: true } : {}),
+    ...(m.changes
+      ? {
+          changes: m.changes.map((c): CompactChange => ({
+            id: c.id,
+            kind: c.kind,
+            reason: c.reason,
+            ops: c.ops.map(compactOp),
+            ...(c.kind === 'pushback' && c.message ? { message: c.message } : {}),
+            ...(c.decision ? { decision: c.decision } : {}),
+            ...(c.stale ? { stale: { error: c.stale.error } } : {}),
+          })),
+        }
+      : {}),
+  }))
+  return { ...t, history, ...(omitted > 0 ? { omitted } : {}) }
+}
+
 /** Stamps `pickedUpAt` on the messages, stale changes and stage events in `items`. */
 export function markPickedUp(folder: string, items: Pending, now: Date = new Date()): Promise<void> {
   const messageIds = new Set(items.threads.flatMap(t => t.pending.flatMap(p => (p.type === 'stale' ? [] : [p.id]))))

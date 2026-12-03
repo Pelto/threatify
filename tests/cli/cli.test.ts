@@ -107,6 +107,17 @@ test('await-review times out, prints pending threads and marks them picked up', 
   expect(JSON.parse(plain.stdout).threads[0].pending[0].id).toBe('m-1')
 }, 60000)
 
+test('thread prints the whole thread; exit 1 when missing', async () => {
+  const f = await modelFolder()
+  await postMessage(f, { type: 'element', id: 'api' }, { text: 'why?' })
+  const r = await run(dir, 'thread', f, 'th-1')
+  expect(r.code).toBe(0)
+  expect(JSON.parse(r.stdout)).toMatchObject({ thread: 'th-1', target: { type: 'element', id: 'api' }, resolved: false, messages: [{ id: 'm-1', text: 'why?' }] })
+  const bad = await run(dir, 'thread', f, 'th-9')
+  expect(bad.code).toBe(1)
+  expect(bad.stderr).toContain('th-9')
+}, 30000)
+
 test('await-review touches review/.listening', async () => {
   const f = await modelFolder()
   expect((await run(dir, 'await-review', f, '--timeout', '0')).code).toBe(0)

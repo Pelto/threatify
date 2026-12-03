@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Command } from 'commander'
-import { currentStage, markPickedUp, pendingItems, readThreads } from '../../review/threads.js'
+import { compactHistory, currentStage, markPickedUp, pendingItems, readThreads } from '../../review/threads.js'
 import { isDrafting, readDraft, reviewDir } from '../../review/store.js'
 
 const POLL_MS = 500
@@ -47,7 +47,7 @@ export function register(program: Command): void {
         const f = await readThreads(folder)
         const pending = pendingItems(f, { newOnly: opts.new === true })
         if (pending.threads.length > 0 || pending.stages.length > 0) {
-          const line = JSON.stringify({ status: 'pending', stage: currentStage(f), threads: pending.threads, stages: pending.stages })
+          const line = JSON.stringify({ status: 'pending', stage: currentStage(f), threads: pending.threads.map(t => compactHistory(t)), stages: pending.stages })
           // Print first, mark after: if the write fails or we are killed, the items stay unmarked and a later `--new` call still delivers them.
           process.stdout.write(`${line}\n`, async err => {
             if (!err) await markPickedUp(folder, pending).catch(() => undefined) // plain await-review re-delivers unmarked items anyway

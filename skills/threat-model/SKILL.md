@@ -24,6 +24,7 @@ Call it as `<skill dir>/../../bin/threatify`, where `<skill dir>` is the "Base d
 | `threatify progress <folder> "<finding>" [--ids a,b]` | log a drafting finding to the page's feed. `--ids` highlights those model items |
 | `threatify progress <folder> "<summary>" --done` | end the draft: validates the model (refuses on errors) and opens it for review |
 | `threatify await-review <folder> [--timeout 540] [--new]` | block until the user has something for you (messages, stage changes, triage, stale changes), prints one JSON line. `--new` skips items you already picked up |
+| `threatify thread <folder> <th-N>` | print a whole thread, full change ops included |
 | `threatify reply <folder> <th-N\|e-N> --file <md\|-> [--changes <yaml>] [--final]` | answer a thread or a stage event with markdown, optionally attaching changes to the model. `--final` on `e-N` marks the stage event answered |
 | `threatify render <folder>` | write `README.md` and `diagram.svg`. Refuses if the model has errors |
 | `threatify stop <folder>` | stop the workspace server |
@@ -135,7 +136,7 @@ You get a stage item with `toStage: "done"`.
 
 - `status: "timeout"` with exit code `2`: nothing arrived. Run the same command again. Repeat as long as the user may still be reviewing. With `--timeout 0` and nothing waiting you get `{"status":"none"}` and exit `0`. It exits `1` while the draft is still open.
 - `stage`: the current stage (`model`, `threats`, `mitigations`, `done`).
-- `threads[]`: one group per thread with something pending. `thread` is the id (`th-N`) you reply to, `target` is what it is about (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` or `stage`), and `history` holds every message in the thread that is not itself pending, so you have the context.
+- `threads[]`: one group per thread with something pending. `thread` is the id (`th-N`) you reply to, `target` is what it is about (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` or `stage`), and `history` is the context: the last 8 messages of the thread that are not themselves pending (`omitted: n` says how many older ones were dropped). Changes in history are compact (`id`, `kind`, `reason`, `ops` as `op`/`entity`/`id` without values, `decision`, `stale`); run `threatify thread <folder> <th-N>` to read the whole thread with full ops.
 - `threads[].pending[]`, each of these needs an answer:
   - `message`: a user message, with `explain: true` when it is one of the fixed Explain questions (see "Explain answers").
   - `stale`: a change you proposed that no longer applies because the model moved on. It carries the `error`, and its `kind`, `reason`, `ops` (and `message` for a pushback). Send a replacement change, or explain why none is needed.

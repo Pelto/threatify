@@ -11,6 +11,7 @@ import {
   currentStage,
   decideChange,
   markPickedUp,
+  compactHistory,
   pendingItems,
   postMessage,
   postStageEvent,
@@ -161,6 +162,39 @@ test('pendingItems lists unanswered messages and stages', async () => {
     { type: 'message', id: 'm-1', text: 'q1', explain: false },
     { type: 'message', id: 'm-2', text: 'q2', explain: false },
   ])
+})
+
+test('compactHistory keeps the last 8 messages and reduces changes to op/entity/id', async () => {
+  const msg = (n: number, extra: object = {}) => ({ id: `m-${n}`, author: 'user' as const, at: 'x', text: `t${n}`, pickedUpAt: 'p', ...extra })
+  const ch = {
+    id: 'ch-1',
+    kind: 'change' as const,
+    reason: 'r',
+    evidence: [{ kind: 'asserted' as const, reason: 'n' }],
+    ops: [
+      { op: 'add' as const, entity: 'threat' as const, value: { id: 'T1', narrative: 'long' } },
+      { op: 'update' as const, entity: 'scope' as const, set: { a: 1 } },
+      { op: 'remove' as const, entity: 'flow' as const, id: 'f1' },
+    ],
+    decision: { decision: 'reject' as const, reason: 'no', at: 'x' },
+    stale: { error: 'gone', at: 'x', pickedUpAt: 'p' },
+  }
+  const history = [...Array.from({ length: 10 }, (_, i) => msg(i + 1)), { ...msg(11), author: 'agent' as const, answeredBy: 'm-1', notify: true, changes: [ch] }]
+  const out = compactHistory({ thread: 'th-1', target: el, history, pending: [] })
+  expect(out.omitted).toBe(3)
+  expect(out.history.map(m => m.id)).toEqual(['m-4', 'm-5', 'm-6', 'm-7', 'm-8', 'm-9', 'm-10', 'm-11'])
+  expect(out.history[0]).toEqual({ id: 'm-4', author: 'user', at: 'x', text: 't4' })
+  expect(out.history[7]!.changes).toEqual([
+    {
+      id: 'ch-1',
+      kind: 'change',
+      reason: 'r',
+      ops: [{ op: 'add', entity: 'threat', id: 'T1' }, { op: 'update', entity: 'scope' }, { op: 'remove', entity: 'flow', id: 'f1' }],
+      decision: { decision: 'reject', reason: 'no', at: 'x' },
+      stale: { error: 'gone' },
+    },
+  ])
+  expect(compactHistory({ thread: 'th-1', target: el, history: history.slice(0, 8), pending: [] })).not.toHaveProperty('omitted')
 })
 
 test('newOnly skips picked-up items', async () => {
