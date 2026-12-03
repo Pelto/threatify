@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Issue } from '@core/model/issues.js'
 import type { Stage } from '@core/review/threads.js'
 
@@ -46,6 +46,28 @@ function statusText(status: StageBarProps['status'], working: number): string {
 const countText = (unresolved: number, undecided: number) =>
   [unresolved > 0 && `${unresolved} unresolved`, undecided > 0 && `${undecided} undecided`].filter(Boolean).map(t => ` · ${t}`).join('')
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** Inline confirmation before the irreversible Finish; states what will be lost. */
+function FinishConfirm({ unresolved, undecided, onConfirm, onCancel }: { unresolved: number; undecided: number; onConfirm: () => void; onCancel: () => void }) {
+  const primary = useRef<HTMLButtonElement>(null)
+  useEffect(() => primary.current?.focus(), [])
+  const lost = [
+    undecided > 0 && `${plural(undecided, 'proposed change is', 'proposed changes are')} still undecided and will not be applied.`,
+    unresolved > 0 && `${plural(unresolved, 'thread is', 'threads are')} still open.`,
+  ].filter(Boolean)
+  return (
+    <div className="banner-confirm" role="alertdialog" aria-labelledby="finish-title" onKeyDown={e => e.key === 'Escape' && onCancel()}>
+      <strong id="finish-title">Finish the review?</strong>
+      <p>{[...lost, 'Finishing ends the review; the page becomes read-only.'].join(' ')}</p>
+      <div className="confirm-actions">
+        <button type="button" className="primary" ref={primary} onClick={onConfirm}>Finish anyway</button>
+        <button type="button" onClick={onCancel}>Keep reviewing</button>
+      </div>
+    </div>
+  )
+}
+
 /** True when `listeningAt` is missing or older than 30 s; re-evaluated every 5 s. */
 function useNotListening(listeningAt: string | null, active: boolean): boolean {
   const [now, setNow] = useState(() => Date.now())
@@ -64,6 +86,7 @@ export function StageBar({ stage, status, working, queued, listeningAt, issues =
   const reached = (id: Stage) => id === stage || STAGES.findIndex(s => s.id === id) < STAGES.findIndex(s => s.id === stage) || stage === 'done'
   const drafting = status === 'drafting'
   const notListening = useNotListening(listeningAt, queued > 0 && !drafting)
+  const [confirming, setConfirming] = useState(false)
   const action = view === stage ? ACTIONS[stage] : undefined
   const gated = stage === 'threats' && !gate.threatsDone
   const counts = stage === 'threats' ? '' : countText(unresolved, undecided)
@@ -82,7 +105,7 @@ export function StageBar({ stage, status, working, queued, listeningAt, issues =
           ))}
         </nav>
         {action && (
-          <button type="button" className="primary" disabled={drafting || gated} title={gated ? 'Triage every open threat and decide proposed threats first' : undefined} onClick={() => onStage?.(action.to)}>
+          <button type="button" className="primary" disabled={drafting || gated} title={gated ? 'Triage every open threat and decide proposed threats first' : undefined} onClick={() => (action.to === 'done' ? setConfirming(true) : onStage?.(action.to))}>
             {action.label}{counts}
           </button>
         )}
@@ -90,6 +113,9 @@ export function StageBar({ stage, status, working, queued, listeningAt, issues =
         <span className={`status status-${status}`}>{statusText(status, working)}</span>
         {notListening && <span className="status not-listening" role="status">Agent is not listening</span>}
       </div>
+      {confirming && action?.to === 'done' && (
+        <FinishConfirm unresolved={unresolved} undecided={undecided} onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); onStage?.('done') }} />
+      )}
       {errors.length > 0 && (
         <div className="banner-error" role="alert">
           <strong>{errors.length} problem{errors.length > 1 ? 's' : ''} in the model</strong>

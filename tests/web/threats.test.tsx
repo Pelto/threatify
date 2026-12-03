@@ -197,6 +197,7 @@ describe('StageBar actions', () => {
     const onStage = vi.fn()
     render(<StageBar {...bar} stage="mitigations" status="awaiting-user" view="mitigations" onStage={onStage} />)
     fireEvent.click(screen.getByRole('button', { name: /finish/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finish anyway' }))
     expect(onStage).toHaveBeenCalledWith('done')
   })
 
@@ -219,15 +220,68 @@ describe('StageBar actions', () => {
     expect(onStage).toHaveBeenCalledWith('mitigations')
   })
 
-  it('undecided count is shown but does not disable Finish', () => {
-    const onStage = vi.fn()
-    render(<StageBar {...bar} unresolved={2} undecided={1} stage="mitigations" status="awaiting-user" view="mitigations" onStage={onStage} />)
-    const finish = screen.getByRole('button', { name: /finish/i }) as HTMLButtonElement
-    expect(finish.textContent).toContain('2 unresolved')
-    expect(finish.textContent).toContain('1 undecided')
-    expect(finish.disabled).toBe(false)
-    fireEvent.click(finish)
-    expect(onStage).toHaveBeenCalledWith('done')
+  describe('Finish confirmation', () => {
+    const finishBar = (over: Record<string, unknown>, onStage = vi.fn()) => {
+      render(<StageBar {...bar} stage="mitigations" status="awaiting-user" view="mitigations" onStage={onStage} {...over} />)
+      return onStage
+    }
+
+    it('counts are shown on the button, which stays enabled', () => {
+      finishBar({ unresolved: 2, undecided: 1 })
+      const finish = screen.getByRole('button', { name: /finish/i }) as HTMLButtonElement
+      expect(finish.textContent).toContain('2 unresolved')
+      expect(finish.textContent).toContain('1 undecided')
+      expect(finish.disabled).toBe(false)
+    })
+
+    it('warns about what will be lost and does not post until confirmed', () => {
+      const onStage = finishBar({ unresolved: 3, undecided: 2 })
+      fireEvent.click(screen.getByRole('button', { name: /^finish/i }))
+      const dialog = screen.getByRole('alertdialog')
+      expect(dialog.textContent).toContain('2 proposed changes are still undecided and will not be applied.')
+      expect(dialog.textContent).toContain('3 threads are still open.')
+      expect(dialog.textContent).toContain('the page becomes read-only')
+      expect(onStage).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Finish anyway' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Finish anyway' }))
+      expect(onStage).toHaveBeenCalledWith('done')
+    })
+
+    it('uses singular wording', () => {
+      finishBar({ unresolved: 1, undecided: 1 })
+      fireEvent.click(screen.getByRole('button', { name: /^finish/i }))
+      const t = screen.getByRole('alertdialog').textContent
+      expect(t).toContain('1 proposed change is still undecided')
+      expect(t).toContain('1 thread is still open.')
+    })
+
+    it('Keep reviewing and Escape close it without posting', () => {
+      const onStage = finishBar({ unresolved: 1, undecided: 0 })
+      fireEvent.click(screen.getByRole('button', { name: /^finish/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Keep reviewing' }))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^finish/i }))
+      fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' })
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(onStage).not.toHaveBeenCalled()
+    })
+
+    it('with nothing outstanding it still asks, lightly', () => {
+      const onStage = finishBar({ unresolved: 0, undecided: 0 })
+      fireEvent.click(screen.getByRole('button', { name: /^finish/i }))
+      const t = screen.getByRole('alertdialog').textContent!
+      expect(t).toContain('Finishing ends the review; the page becomes read-only.')
+      expect(t).not.toContain('undecided')
+      expect(onStage).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Finish anyway' }))
+      expect(onStage).toHaveBeenCalledWith('done')
+    })
+
+    it('other stage actions post immediately', () => {
+      const onStage = finishBar({ stage: 'model', view: 'model', unresolved: 2 })
+      fireEvent.click(screen.getByRole('button', { name: /model looks right/i }))
+      expect(onStage).toHaveBeenCalledWith('threats')
+    })
   })
 
   it('later tabs are disabled; an earlier tab switches view and offers Return', () => {
