@@ -91,14 +91,11 @@ describe('Thread', () => {
     expect(screen.queryByText('Explain')).toBeNull()
   })
 
-  it('accept and reject call decide', async () => {
+  it('accept calls decide', () => {
     const a = actions()
     view(thread([msg({ id: 'm-1', author: 'agent', changes: [change()] })]), a)
     fireEvent.click(screen.getByText('Accept'))
     expect(a.decide).toHaveBeenCalledWith('ch-1', { decision: 'accept' })
-    await waitFor(() => expect((screen.getByText('Reject') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByText('Reject'))
-    expect(a.decide).toHaveBeenCalledWith('ch-1', { decision: 'reject' })
   })
 
   it('override needs a reason', () => {
@@ -112,6 +109,25 @@ describe('Thread', () => {
     expect(confirm.disabled).toBe(false)
     fireEvent.click(confirm)
     expect(a.decide).toHaveBeenCalledWith('ch-1', { decision: 'override', reason: 'my reason' })
+  })
+
+  it('Reject reveals an optional reason input; confirm sends it trimmed, empty sends none', () => {
+    const a = actions()
+    view(thread([msg({ id: 'm-1', author: 'agent', changes: [change()] })]), a)
+    fireEvent.click(screen.getByText('Reject'))
+    expect(a.decide).not.toHaveBeenCalled()
+    const input = screen.getByPlaceholderText('Why? (optional — the agent will see it)')
+    fireEvent.change(input, { target: { value: ' not like that ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(a.decide).toHaveBeenCalledWith('ch-1', { decision: 'reject', reason: 'not like that' })
+  })
+
+  it('Reject with an empty reason sends no reason', () => {
+    const a = actions()
+    view(thread([msg({ id: 'm-1', author: 'agent', changes: [change()] })]), a)
+    fireEvent.click(screen.getByText('Reject'))
+    fireEvent.click(screen.getByText('Reject'))
+    expect(a.decide).toHaveBeenCalledWith('ch-1', { decision: 'reject' })
   })
 
   it('stale change shows the error and no buttons', () => {

@@ -60,6 +60,7 @@ const MessageSchema = z.strictObject({
   text: z.string(),
   explain: z.boolean().optional(),
   notify: z.boolean().optional(),
+  rejects: nonEmpty.optional(),
   pickedUpAt: z.string().optional(),
   answeredBy: z.string().optional(),
   changes: z.array(ChangeSchema).optional(),
@@ -71,6 +72,8 @@ export type Message = {
   text: string
   explain?: boolean
   notify?: boolean
+  /** On a notify event: the id of the change the user rejected with a reason. */
+  rejects?: string
   pickedUpAt?: string
   answeredBy?: string
   changes?: Change[]
@@ -251,6 +254,7 @@ export type PendingThread = {
     | { type: 'message'; id: string; text: string; explain: boolean }
     | { type: 'stale'; change: string; error: string; kind: 'change' | 'pushback'; reason: string; ops: ChangeItem['ops']; message?: string }
     | { type: 'triage'; id: string; text: string }
+    | { type: 'rejected'; id: string; change: string; reason: string }
   )[]
 }
 export type PendingStage = { event: string; toStage: Stage }
@@ -268,7 +272,9 @@ export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): 
         pending.push(
           m.author === 'user'
             ? { type: 'message', id: m.id, text: m.text, explain: m.explain === true }
-            : { type: 'triage', id: m.id, text: m.text },
+            : m.rejects
+              ? { type: 'rejected', id: m.id, change: m.rejects, reason: m.text.replace(/^Change rejected: /, '') }
+              : { type: 'triage', id: m.id, text: m.text },
         )
         pendingIds.add(m.id)
       }
@@ -372,8 +378,8 @@ function findOrCreateThread(f: ThreadsFile, target: ThreadTarget): Thread {
   return thread
 }
 
-const appendEvent = (f: ThreadsFile, thread: Thread, text: string, at: string, notify = false): Message => {
-  const m: Message = { id: nextId('m', allMessageIds(f)), author: 'event', at, text, ...(notify ? { notify: true } : {}) }
+const appendEvent = (f: ThreadsFile, thread: Thread, text: string, at: string, notify = false, rejects?: string): Message => {
+  const m: Message = { id: nextId('m', allMessageIds(f)), author: 'event', at, text, ...(notify ? { notify: true } : {}), ...(rejects ? { rejects } : {}) }
   thread.messages.push(m)
   return m
 }
@@ -504,8 +510,13 @@ export function decideChange(
       return { ok: false as const, stale: true as const, issues: r.issues }
     }
     if (r.model !== loaded.model) await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(r.model))
-    change.decision = { decision: d.decision, ...(d.reason ? { reason: d.reason } : {}), at }
+    const reason = d.reason?.trim()
+    change.decision = { decision: d.decision, ...(reason ? { reason } : {}), at }
     if (d.decision === 'accept') appendEvent(f, thread, 'Change accepted', at)
+    else if (d.decision === 'reject') {
+      if (reason) appendEvent(f, thread, `Change rejected: ${reason}`, at, true, changeId)
+      else appendEvent(f, thread, 'Change rejected', at)
+    }
     else if (d.decision === 'override') appendEvent(f, thread, `Override: ${d.reason!.trim()}`, at)
     return { ok: true as const }
   })

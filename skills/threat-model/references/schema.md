@@ -258,7 +258,7 @@ Rules:
 
 ### Decisions
 
-The user decides each change on the page. An accepted change applies its ops. A rejected change applies nothing. A pushback is never applied unless overridden: an override applies the pushback's `ops` and appends an `asserted` evidence entry carrying the user's reason to each added or updated entity (mitigations have no `evidence` field, so an override that touches one adds none). The decision shows up in the thread's `history` the next time you receive that thread. A rejected change means the user disagreed: do not re-send it unchanged. An overridden pushback means the user asserted it: accept the new state.
+The user decides each change on the page. An accepted change applies its ops. A rejected change applies nothing. A pushback is never applied unless overridden: an override applies the pushback's `ops` and appends an `asserted` evidence entry carrying the user's reason to each added or updated entity (mitigations have no `evidence` field, so an override that touches one adds none). The decision shows up in the thread's `history` the next time you receive that thread. A rejected change means the user disagreed: do not re-send it unchanged. A rejection with a reason arrives as a `rejected` pending item (with `change` and `reason`): answer it with a revised change or a short reply. A rejection without a reason only shows in history. An overridden pushback means the user asserted it: accept the new state.
 
 If a decision no longer applies (an earlier accept changed the model), the server refuses it, marks the change stale and delivers it as a `stale` item. Answer it with a replacement change or an explanation.
 
@@ -278,7 +278,8 @@ If a decision no longer applies (an earlier accept changed the model), the serve
       "pending": [
         { "type": "message", "id": "m-7", "text": "How would this attack materialize?", "explain": true },
         { "type": "stale", "change": "ch-4", "error": "element orders-fn does not exist", "kind": "change", "reason": "Move the function into the VPC", "ops": [] },
-        { "type": "triage", "id": "m-9", "text": "You marked this Mitigate" }
+        { "type": "triage", "id": "m-9", "text": "You marked this Mitigate" },
+        { "type": "rejected", "id": "m-10", "change": "ch-5", "reason": "Too broad, scope it to the orders table" }
       ]
     }
   ],
@@ -288,7 +289,7 @@ If a decision no longer applies (an earlier accept changed the model), the serve
 
 - `stage`: `model`, `threats`, `mitigations` or `done`.
 - `threads[]`: `thread` (reply to it), `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas` with `x`/`y`, or `stage` with a `stage` name), `history` (the last 8 messages of the thread that are not themselves pending, oldest first; `omitted: n` on the thread when older ones were dropped; `author` is `user`, `agent` or `event`; agent messages carry their `changes` in compact form: `id`, `kind`, `reason`, `ops` as `{op, entity, id}` without `value`/`set`, `message` for a pushback, any `decision` and `stale.error`; no `evidence`), and `pending`.
-- `pending[]` items: `message` (`id`, `text`, `explain`), `stale` (`change`, `error`, `kind`, `reason`, `ops`, and `message` for a pushback), `triage` (`id`, `text`; mitigations stage only).
+- `pending[]` items: `message` (`id`, `text`, `explain`), `stale` (`change`, `error`, `kind`, `reason`, `ops`, and `message` for a pushback), `triage` (`id`, `text`; mitigations stage only), `rejected` (`id`, `change`, `reason`).
 - `threatify thread <folder> <th-N>` prints the whole thread as stored (`{thread, target, resolved, messages}`, full change ops and evidence); exit `1` if it does not exist.
 - `stages[]`: `event` (reply to it, finishing with `--final`) and `toStage`.
 - Items stay in the output until you reply to them. `--new` returns only items not yet picked up, stale changes included: a stale change is marked picked up when it is delivered, like a message. Plain `await-review` keeps returning every unanswered item, stale changes too.

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import WebSocket from 'ws'
 import { loadModel, saveModel } from '../../src/model/io.js'
 import { readRuntime, runtimePath, writeRuntime } from '../../src/server/runtime.js'
-import { reply } from '../../src/review/threads.js'
+import { readThreads, reply } from '../../src/review/threads.js'
 import { startServer } from '../../src/server/server.js'
 
 const REPO = path.resolve(__dirname, '../..')
@@ -404,6 +404,16 @@ test('threads: explain is the fixed question', async () => {
   const r = await post('/api/threads', { target: { type: 'threat', id: 'T1' }, text: 'How would this attack materialize?', explain: true })
   expect(r.status).toBe(200)
   expect((await r.json()).message.explain).toBe(true)
+})
+
+test('change decide: reject with a reason stores it and queues a notify event', async () => {
+  await start()
+  await post('/api/threads', { target: el, text: 'q' })
+  await reply(folder, 'th-1', { text: 'a', changes: [{ kind: 'change', reason: 'r', ops: [{ op: 'update', entity: 'element', id: 'orders-fn', set: { boundary: 'vpc' } }] }] })
+  expect((await post('/api/changes/ch-1/decide', { decision: 'reject', reason: 'too broad' })).status).toBe(200)
+  const msgs = (await readThreads(folder)).threads[0]!.messages
+  expect(msgs[1]!.changes![0]!.decision).toMatchObject({ decision: 'reject', reason: 'too broad' })
+  expect(msgs[2]).toMatchObject({ text: 'Change rejected: too broad', notify: true, rejects: 'ch-1' })
 })
 
 test('change decide: accept applies, 404 unknown, 409 twice, 422 on stale', async () => {

@@ -24,6 +24,8 @@ type Shared = { model: Model | null; readOnly: boolean; actions: ThreadProps['ac
 
 function ChangeItem({ change, model, readOnly, actions }: Shared & { change: Change }) {
   const [overriding, setOverriding] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+  const [rejectReason, setRejectReason] = useState('')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
@@ -48,6 +50,7 @@ function ChangeItem({ change, model, readOnly, actions }: Shared & { change: Cha
       setBusy(false)
     }
   }
+  const rejectDecision = () => (rejectReason.trim() ? { decision: 'reject' as const, reason: rejectReason.trim() } : { decision: 'reject' as const })
   const previewHandlers = open ? { onMouseEnter: () => actions.setPreview(change), onMouseLeave: () => actions.setPreview(null), onFocus: () => actions.setPreview(change), onBlur: () => actions.setPreview(null) } : {}
   return (
     <div className={`thread-change ${change.kind}`} data-change={change.id} {...previewHandlers}>
@@ -67,11 +70,29 @@ function ChangeItem({ change, model, readOnly, actions }: Shared & { change: Cha
           <button type="button" disabled={busy} onClick={() => void decide({ decision: 'accept' })}>{pushback ? 'Agree' : 'Accept'}</button>{' '}
           {pushback
             ? <button type="button" aria-pressed={overriding} onClick={() => setOverriding(o => !o)}>Override</button>
-            : <button type="button" disabled={busy} onClick={() => void decide({ decision: 'reject' })}>Reject</button>}
+            : !rejecting && <button type="button" disabled={busy} onClick={() => setRejecting(true)}>Reject</button>}
           {pushback && overriding && (
             <div>
               <input placeholder="Reason for overriding" value={reason} onChange={e => setReason(e.target.value)} />{' '}
               <button type="button" disabled={busy || !reason.trim()} onClick={() => void decide({ decision: 'override', reason: reason.trim() })}>Confirm override</button>
+            </div>
+          )}
+          {!pushback && rejecting && (
+            <div>
+              <input
+                autoFocus
+                placeholder="Why? (optional — the agent will see it)"
+                value={rejectReason}
+                onChange={e => setRejectReason(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    if (!busy) void decide(rejectDecision())
+                  }
+                }}
+              />{' '}
+              <button type="button" disabled={busy} onClick={() => void decide(rejectDecision())}>Reject</button>{' '}
+              <button type="button" disabled={busy} onClick={() => setRejecting(false)}>Cancel</button>
             </div>
           )}
         </div>

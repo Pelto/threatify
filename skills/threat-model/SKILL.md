@@ -141,6 +141,7 @@ You get a stage item with `toStage: "done"`.
   - `message`: a user message, with `explain: true` when it is one of the fixed Explain questions (see "Explain answers").
   - `stale`: a change you proposed that no longer applies because the model moved on. It carries the `error`, and its `kind`, `reason`, `ops` (and `message` for a pushback). Send a replacement change, or explain why none is needed.
   - `triage`: the user changed a threat's status to or from `mitigate` in the mitigations stage (see step 7).
+  - `rejected`: the user rejected your change `change` and gave a `reason`. Revise per the reason and propose again, or explain why not; do not re-send the same change unchanged.
 - `stages[]`: `{event, toStage}`. Answer with `reply <folder> <event>`.
 
 Before answering, re-read the current `model.yaml`: the server may have applied decisions since you last looked.

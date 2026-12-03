@@ -351,6 +351,33 @@ test('decideChange reject records without touching the model', async () => {
   expect((await readThreads(dir)).threads[0]!.messages[1]!.changes![0]!.decision!.decision).toBe('reject')
 })
 
+test('rejecting with a reason notifies the agent via a rejected pending item that reply answers', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  await reply(dir, 'th-1', { text: 'a', changes: [move] })
+  await decideChange(dir, 'ch-1', { decision: 'reject', reason: '  not like that  ' })
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages[1]!.changes![0]!.decision).toMatchObject({ decision: 'reject', reason: 'not like that' })
+  expect(f.threads[0]!.messages[2]).toMatchObject({ author: 'event', text: 'Change rejected: not like that', notify: true, rejects: 'ch-1' })
+  const p = pendingItems(f)
+  expect(p.threads[0]!.pending).toEqual([{ type: 'rejected', id: 'm-3', change: 'ch-1', reason: 'not like that' }])
+  await markPickedUp(dir, p)
+  await reply(dir, 'th-1', { text: 'revised' })
+  expect(pendingItems(await readThreads(dir)).threads).toEqual([])
+})
+
+test('rejecting without a reason (or whitespace) logs a plain event that is not delivered', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  await reply(dir, 'th-1', { text: 'a', changes: [move] })
+  await decideChange(dir, 'ch-1', { decision: 'reject', reason: '   ' })
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages[1]!.changes![0]!.decision!.reason).toBeUndefined()
+  expect(f.threads[0]!.messages[2]).toMatchObject({ author: 'event', text: 'Change rejected' })
+  expect(f.threads[0]!.messages[2]!.notify).toBeUndefined()
+  expect(pendingItems(f).threads).toEqual([])
+})
+
 test('a change that no longer applies becomes stale and is pending until the next reply', async () => {
   const r = await loadModel(dir)
   if (!r.ok) throw new Error('fixture')
@@ -540,5 +567,5 @@ test('reply does not warn about a decided or stale earlier proposal', async () =
   f.threads[0]!.messages.flatMap(m => m.changes ?? []).find(c => c.id === 'ch-2')!.stale = { error: 'x', at: 'now' }
   await fs.writeFile(path.join(dir, 'review/threads.json'), JSON.stringify(f))
   const r = await reply(dir, 'th-1', { text: 'b', changes: [addThreat('T9'), addThreat('T8')] })
-  expect(r).toEqual({ thread: 'th-1', message: 'm-3' })
+  expect(r).toEqual({ thread: 'th-1', message: 'm-4' })
 })
