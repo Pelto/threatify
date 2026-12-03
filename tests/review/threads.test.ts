@@ -177,8 +177,28 @@ test('newOnly skips picked-up items', async () => {
   expect(again.threads[0]!.history.map(m => m.id)).toEqual(['m-1'])
 })
 
-test('reply answers every pending item in the thread at once', async () => {
+test('reply answers only items the agent picked up; later posts stay pending', async () => {
+  await postMessage(dir, el, { text: 'first question' })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  await postToThread(dir, 'th-1', { text: 'follow-up' })
+  await reply(dir, 'th-1', { text: 'answer' })
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages.map(m => m.answeredBy)).toEqual(['m-3', undefined, undefined])
+  expect(pendingItems(f).threads[0]!.pending.map(x => 'id' in x && x.id)).toEqual(['m-2'])
+  expect(threadStatus(f.threads[0]!, null)).toBe('queued')
+})
+
+test('a voluntary reply with nothing picked up marks nothing answered', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'extra' })
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages.map(m => m.answeredBy)).toEqual([undefined, undefined])
+  expect(pendingItems(f).threads[0]!.pending).toHaveLength(1)
+})
+
+test('reply answers every picked-up item in the thread at once', async () => {
   for (const t of ['a', 'b', 'c']) await postMessage(dir, el, { text: t })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
   const r = await reply(dir, 'th-1', { text: 'answer' })
   expect(r).toEqual({ thread: 'th-1', message: 'm-4' })
   const f = await readThreads(dir)
@@ -305,8 +325,10 @@ test('a change that no longer applies becomes stale and is pending until the nex
   await postMessage(dir, el, { text: 'q' })
   const remove = { kind: 'change' as const, reason: 'r', ops: [{ op: 'remove' as const, entity: 'element' as const, id: 'tmp-el' }] }
   const rename = { kind: 'change' as const, reason: 'r', ops: [{ op: 'update' as const, entity: 'element' as const, id: 'tmp-el', set: { name: 'X' } }] }
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
   expect(await reply(dir, 'th-1', { text: 'a', changes: [remove] })).toHaveProperty('message')
   await postToThread(dir, 'th-1', { text: 'also' })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
   expect(await reply(dir, 'th-1', { text: 'b', changes: [rename] })).toHaveProperty('message')
   expect(await decideChange(dir, 'ch-1', { decision: 'accept' })).toEqual({ ok: true })
   const modelBefore = await fs.readFile(path.join(dir, 'model.yaml'), 'utf8')
@@ -407,6 +429,7 @@ test('threadStatus of an item thread follows its resolved flag', async () => {
   await postMessage(dir, el, { text: 'q' })
   await setResolved(dir, 'th-1', true)
   expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('queued') // the unanswered question still shows
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
   await reply(dir, 'th-1', { text: 'a' })
   expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('resolved')
 })

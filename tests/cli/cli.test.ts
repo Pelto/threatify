@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, expect, test } from 'vitest'
 import { loadModel, saveModel } from '../../src/model/io.js'
-import { postMessage, postStageEvent, readThreads } from '../../src/review/threads.js'
+import { markPickedUp, pendingItems, postMessage, postStageEvent, readThreads } from '../../src/review/threads.js'
 
 const REPO = path.resolve(__dirname, '../..')
 const CLI = path.join(REPO, 'src/cli/index.ts')
@@ -121,6 +121,7 @@ test('await-review touches review/.listening', async () => {
 test('reply posts markdown from a file and from stdin', async () => {
   const f = await modelFolder()
   await postMessage(f, { type: 'element', id: 'api' }, { text: 'why?' })
+  await markPickedUp(f, pendingItems(await readThreads(f)))
   const md = path.join(dir, 'r.md')
   await fs.writeFile(md, 'Because **reasons**.')
   const a = await run(dir, 'reply', f, 'th-1', '--file', md)

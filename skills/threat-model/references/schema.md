@@ -252,7 +252,7 @@ Rules:
 - Ids are immutable: `update` cannot change `id`.
 - `scope` supports `update` only.
 - A reply is markdown, at most 20,000 characters, and is refused if it looks like it contains a secret. So is a change item whose `reason` or pushback `message` does, or whose evidence `output` does (`possible-secret`); other warnings are printed to stderr and the reply is still posted.
-- To answer a stage event (`e-N`), reply to it: the reply posts in that stage's thread and the event stays open until a reply with `--final`. Replying to a thread (`th-N`) answers all its pending items.
+- To answer a stage event (`e-N`), reply to it: the reply posts in that stage's thread and the event stays open until a reply with `--final`. Replying to a thread (`th-N`) answers the pending items it received from `await-review`; anything posted since stays pending.
 - Stage items to add (threats, mitigations) are `add` ops, one change item per entity.
 
 ### Decisions

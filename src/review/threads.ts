@@ -386,8 +386,9 @@ export function reply(
       }
       if (thread) {
         for (const m of thread.messages) {
-          if (isAskedOfAgent(m)) m.answeredBy = message.id
-          for (const c of m.changes ?? []) if (c.stale && !c.stale.answeredBy) c.stale.answeredBy = message.id
+          // only what the agent received via await-review; anything posted since stays pending
+          if (isAskedOfAgent(m) && m.pickedUpAt) m.answeredBy = message.id
+          for (const c of m.changes ?? []) if (c.stale && c.stale.pickedUpAt && !c.stale.answeredBy) c.stale.answeredBy = message.id
         }
       } else if (input.final) event!.answeredBy = message.id
       target.messages.push(message)
