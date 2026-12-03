@@ -481,9 +481,9 @@ test('threadStatus of a threat thread follows the threat status', async () => {
   expect(threadStatus(g.threads[0]!, m.model)).toBe('replying')
   await reply(dir, 'th-1', { text: 'a' })
   const answered = (await readThreads(dir)).threads[0]!
-  expect(threadStatus(answered, m.model)).toBe('idle')
+  expect(threadStatus(answered, m.model)).toBe('awaiting')
   m.model.threats.find(x => x.id === 'T1')!.status = 'accepted'
-  expect(threadStatus(answered, m.model)).toBe('resolved')
+  expect(threadStatus(answered, m.model)).toBe('resolved') // a triaged threat is resolved, not awaiting
 })
 
 test('threadStatus of an item thread follows its resolved flag', async () => {
@@ -493,6 +493,46 @@ test('threadStatus of an item thread follows its resolved flag', async () => {
   await markPickedUp(dir, pendingItems(await readThreads(dir)))
   await reply(dir, 'th-1', { text: 'a' })
   expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('resolved')
+})
+
+test('threadStatus is awaiting once the agent has the last word, until the user replies or resolves', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  await reply(dir, 'th-1', { text: 'a' })
+  expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('awaiting')
+  await postMessage(dir, el, { text: 'follow-up' })
+  expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('queued') // pending wins
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  await reply(dir, 'th-1', { text: 'b' })
+  expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('awaiting')
+  await setResolved(dir, 'th-1', true)
+  expect(threadStatus((await readThreads(dir)).threads[0]!, null)).toBe('resolved') // resolved wins
+})
+
+test('threadStatus ignores event lines when deciding who spoke last', () => {
+  const at = '2026-01-01T00:00:00Z'
+  const t = (messages: object[]) => ({ id: 'th-1', target: el, resolved: false, messages }) as never
+  const user = { id: 'm-1', author: 'user', at, text: 'q', answeredBy: 'm-2' }
+  const agent = { id: 'm-2', author: 'agent', at, text: 'a' }
+  const event = { id: 'm-3', author: 'event', at, text: 'You rejected ch-1' }
+  expect(threadStatus(t([user, agent, event]), null)).toBe('awaiting')
+  expect(threadStatus(t([agent, user]), null)).toBe('idle') // answered elsewhere, but the user spoke last
+  expect(threadStatus(t([event]), null)).toBe('idle')
+  expect(threadStatus(t([]), null)).toBe('idle')
+})
+
+test('a stage thread is awaiting after a final stage reply; an open stage event keeps it pending', async () => {
+  await postStageEvent(dir, 'threats')
+  await reply(dir, 'e-1', { text: 'working' })
+  let f = await readThreads(dir)
+  expect(threadStatus(f.threads[0]!, null)).toBe('awaiting') // without the events, only the messages count
+  expect(threadStatus(f.threads[0]!, null, f.events)).toBe('queued')
+  await markPickedUp(dir, pendingItems(f))
+  f = await readThreads(dir)
+  expect(threadStatus(f.threads[0]!, null, f.events)).toBe('replying')
+  await reply(dir, 'e-1', { text: 'done', final: true })
+  f = await readThreads(dir)
+  expect(threadStatus(f.threads[0]!, null, f.events)).toBe('awaiting')
 })
 
 test('reviewStatus counts working items and exposes pendingStage', async () => {

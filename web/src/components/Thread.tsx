@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Model } from '@core/model/schema.js'
 import { EXPLAIN_TEXT, isAskedOfAgent, isThreadResolved, threadStatus } from '@core/review/threadModel.js'
-import type { Change, Message, Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
+import type { Change, Message, StageEvent, Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
 import { opLine } from '../proposalPreview.js'
 import { Markdown } from '../markdown.js'
 import { EvidenceList } from './EvidenceList.js'
@@ -14,6 +14,8 @@ export type ThreadProps = {
   readOnly?: boolean
   actions: ReturnType<typeof useThreads>
   collapsible?: boolean
+  /** Stage events, so a stage thread shows the agent as busy while it answers a stage change. */
+  events?: StageEvent[]
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -113,14 +115,14 @@ function MessageView({ m, ...rest }: Shared & { m: Message }) {
   )
 }
 
-export function Thread({ target, thread, model, readOnly = false, actions, collapsible = true }: ThreadProps) {
+export function Thread({ target, thread, model, readOnly = false, actions, collapsible = true, events }: ThreadProps) {
   const [text, setText] = useState('')
   const [posting, setPosting] = useState(false)
   const busy = useRef(false)
   const [expanded, setExpanded] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const status = thread ? threadStatus(thread, model) : 'idle'
+  const status = thread ? threadStatus(thread, model, events) : 'idle'
   const messages = thread?.messages ?? []
   const itemTarget = target.type !== 'canvas' && target.type !== 'stage' ? target : undefined
 
@@ -169,6 +171,9 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
       {messages.map(m => <MessageView key={m.id} m={m} model={model} readOnly={readOnly} actions={actions} />)}
       {status === 'queued' && <div className="thread-status muted">Waiting for the agent</div>}
       {status === 'replying' && <div className="thread-status muted">Agent is replying…</div>}
+      {status === 'awaiting' && !readOnly && (
+        <div className="thread-status awaiting">Awaiting you — reply, or {target.type === 'threat' ? 'triage the threat' : 'resolve when done'}</div>
+      )}
       {error && <div role="alert" className="error">{error}</div>}
       {!readOnly && (
         <textarea

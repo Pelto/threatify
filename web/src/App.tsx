@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { PositionedDiagram } from '@core/render/layout.js'
 import { buildVisibleGraph } from '@core/render/graph.js'
 import { threatBadges } from '@core/render/svg.js'
@@ -14,10 +14,16 @@ import { threadInModel } from '@core/review/threadModel.js'
 import { useThreads } from './useThreads.js'
 import { postStage, postTriage } from './api.js'
 import { threatHighlight, useStageView } from './useStageView.js'
-import { agentWork, reviewCounts, threatsGate } from './agentWork.js'
+import { agentWork, awaitingEntries, reviewCounts, threatsGate } from './agentWork.js'
 import { canvasThreadAt, threadPins } from './pins.js'
 import { previewOf } from './proposalPreview.js'
 import { useLayout, useWorkspace, type Selection } from './useWorkspace.js'
+
+/** Scrolls the card with `data-<attr>="<id>"` into view, if it is rendered. */
+function scrollToCard(attr: 'threat' | 'mitigation', id: string) {
+  const card = Array.from(document.querySelectorAll<HTMLElement>(`[data-${attr}]`)).find(e => e.dataset[attr] === id)
+  card?.scrollIntoView?.({ block: 'nearest' })
+}
 
 const targetLabel = (t: ThreadTarget): string =>
   t.type === 'canvas' ? `Canvas (${t.x}, ${t.y})` : t.type === 'stage' ? `${t.stage} stage` : `${t.type} ${t.id}`
@@ -32,6 +38,8 @@ export function App() {
   const [composer, setComposer] = useState<{ x: number; y: number } | null>(null)
   const [canvasThread, setCanvasThread] = useState<string | null>(null)
   const [stageError, setStageError] = useState<string | null>(null)
+  /** A threat or mitigation card to scroll to once its tab has rendered. */
+  const [scrollTo, setScrollTo] = useState<{ attr: 'threat' | 'mitigation'; id: string } | null>(null)
   const status = state?.current.status ?? 'drafting'
   const live = state?.model ?? null
   const draft = state?.draft ?? null
@@ -46,6 +54,11 @@ export function App() {
   const badges = useMemo(() => (showBadges && model && layout ? threatBadges(model, buildVisibleGraph(model, layout)) : undefined), [showBadges, model, layout])
   const allThreads = state?.threads.threads
   const canvasThreads = threads.canvasThreads
+  useEffect(() => {
+    if (!scrollTo) return
+    scrollToCard(scrollTo.attr, scrollTo.id)
+    setScrollTo(null)
+  }, [scrollTo])
   const pins = useMemo(() => {
     // Pin rule: element/flow/boundary threads are shown only while unresolved (the item itself stays selectable);
     // canvas threads have no other way to be reached, so they always keep a pin, drawn muted once resolved.
@@ -58,6 +71,8 @@ export function App() {
   const work = agentWork(current)
   const readOnly = current.stage === 'done'
   const counts = reviewCounts(live, state.threads)
+  // a finished review is read-only and a draft cannot be answered yet, so nothing awaits the user then
+  const awaiting = readOnly || drafting ? [] : awaitingEntries(live, state.threads)
   const stageTarget: ThreadTarget = { type: 'stage', stage: sv.view }
   const itemTarget: ThreadTarget | null =
     selection && selection.kind !== 'threat' && selection.kind !== 'mitigation' ? { type: selection.kind, id: selection.id } : null
@@ -69,6 +84,19 @@ export function App() {
     if (t) { setComposer(null); setCanvasThread(t.id) }
     return t
   } }
+  /** Shows an awaiting thread where it lives: its item, card, canvas pin or stage tab. */
+  const openThread = (id: string) => {
+    const t = state.threads.threads.find(x => x.id === id)
+    if (!t) return
+    const target = t.target
+    setComposer(null)
+    setCanvasThread(null)
+    if (target.type === 'stage') sv.setView(target.stage)
+    else if (target.type === 'canvas') { sv.setView('model'); setSelection(null); setCanvasThread(t.id) }
+    else if (target.type === 'threat') { sv.selectThreat(target.id, true); setScrollTo({ attr: 'threat', id: target.id }) }
+    else if (target.type === 'mitigation') { sv.setView('mitigations'); setScrollTo({ attr: 'mitigation', id: target.id }) }
+    else { sv.setView('model'); setSelection({ kind: target.type, id: target.id }) }
+  }
   const onStage = (toStage: Parameters<typeof postStage>[0]) => {
     setStageError(null)
     postStage(toStage).catch(e => setStageError(e instanceof Error ? e.message : String(e)))
@@ -89,6 +117,8 @@ export function App() {
           gate={{ threatsDone: live ? threatsGate(live, state.threads) : false }}
           unresolved={counts.unresolved}
           undecided={counts.undecided}
+          awaiting={awaiting}
+          onAwaiting={openThread}
           onView={sv.setView}
           onStage={onStage}
         />
@@ -126,7 +156,7 @@ export function App() {
         </div>
         <aside className="side">
           <Section title={`Discussion · ${sv.view}`}>
-            <Thread key={`stage-${sv.view}`} target={stageTarget} thread={threads.forTarget(stageTarget)} model={live} readOnly={readOnly || drafting} actions={threads} />
+            <Thread key={`stage-${sv.view}`} target={stageTarget} thread={threads.forTarget(stageTarget)} model={live} readOnly={readOnly || drafting} actions={threads} events={state.threads.events} />
             {threads.orphans.length > 0 && (
               <div className="orphans">
                 <h5>Threads on removed items</h5>

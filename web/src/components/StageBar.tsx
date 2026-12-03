@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Issue } from '@core/model/issues.js'
 import type { Stage } from '@core/review/threads.js'
+import type { AwaitingEntry } from '../agentWork.js'
 
 const STAGES: { id: Stage; label: string }[] = [
   { id: 'model', label: 'Model' },
@@ -33,6 +34,10 @@ export type StageBarProps = {
   /** Open threads and undecided changes; shown on the action buttons, never blocking. */
   unresolved: number
   undecided: number
+  /** Threads the agent answered that wait for the user; listed from a header indicator. */
+  awaiting?: AwaitingEntry[]
+  /** Navigate to an awaiting thread (by thread id). */
+  onAwaiting?: (threadId: string) => void
   onView?: (stage: Stage) => void
   onStage?: (toStage: Stage) => void
 }
@@ -68,6 +73,34 @@ function FinishConfirm({ unresolved, undecided, onConfirm, onCancel }: { unresol
   )
 }
 
+/** "N awaiting you": toggles a compact list of the threads; an entry on a stage not reached yet cannot be opened. */
+function AwaitingIndicator({ entries, canOpen, onOpen }: { entries: AwaitingEntry[]; canOpen: (s: Stage) => boolean; onOpen?: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const close = () => { setOpen(false); toggle.current?.focus() }
+  return (
+    <span className="awaiting">
+      <button type="button" ref={toggle} className="awaiting-toggle" aria-expanded={open} aria-controls="awaiting-list" onClick={() => setOpen(o => !o)}>
+        {entries.length} awaiting you
+      </button>
+      {open && (
+        <div id="awaiting-list" className="awaiting-list" role="region" aria-label="Threads awaiting you" onKeyDown={e => e.key === 'Escape' && close()}>
+          <ul>
+            {entries.map(e => (
+              <li key={e.id}>
+                <button type="button" disabled={!canOpen(e.stage)} title={canOpen(e.stage) ? undefined : `On the ${e.stage} stage, not reached yet`} onClick={() => { setOpen(false); onOpen?.(e.id) }}>
+                  <span className="awaiting-label">{e.label}</span>
+                  <span className="awaiting-excerpt">{e.excerpt}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </span>
+  )
+}
+
 /** True when `listeningAt` is missing or older than 30 s; re-evaluated every 5 s. */
 function useNotListening(listeningAt: string | null, active: boolean): boolean {
   const [now, setNow] = useState(() => Date.now())
@@ -81,7 +114,7 @@ function useNotListening(listeningAt: string | null, active: boolean): boolean {
   return listeningAt === null || now - Date.parse(listeningAt) > NOT_LISTENING_MS
 }
 
-export function StageBar({ stage, status, working, queued, listeningAt, issues = [], view = stage, gate, unresolved, undecided, onView, onStage }: StageBarProps) {
+export function StageBar({ stage, status, working, queued, listeningAt, issues = [], view = stage, gate, unresolved, undecided, awaiting = [], onAwaiting, onView, onStage }: StageBarProps) {
   const errors = issues.filter(i => i.level === 'error')
   const reached = (id: Stage) => id === stage || STAGES.findIndex(s => s.id === id) < STAGES.findIndex(s => s.id === stage) || stage === 'done'
   const drafting = status === 'drafting'
@@ -110,6 +143,7 @@ export function StageBar({ stage, status, working, queued, listeningAt, issues =
           </button>
         )}
         {back && <button type="button" className="primary" disabled={drafting} onClick={() => onStage?.(back.id)}>Return to {back.label}</button>}
+        {awaiting.length > 0 && <AwaitingIndicator entries={awaiting} canOpen={s => reached(s) && (s !== 'done' || stage === 'done')} onOpen={onAwaiting} />}
         <span className={`status status-${status}`}>{statusText(status, working)}</span>
         {notListening && <span className="status not-listening" role="status">Agent is not listening</span>}
       </div>

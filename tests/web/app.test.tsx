@@ -161,4 +161,80 @@ describe('App', () => {
     await act(async () => { for (const call of api.connectChanges.mock.calls) (call as unknown as [() => void])[0]() })
     await waitFor(() => expect(screen.getAllByLabelText('Reply')).toHaveLength(1))
   })
+
+  describe('threads awaiting the user', () => {
+    const answered = (id: string, target: Thread['target'], text: string): Thread => ({
+      id, target, resolved: false, messages: [msg(`${id}-q`, { answeredBy: `${id}-a` }), msg(`${id}-a`, { author: 'agent', text })],
+    })
+    const atStage = async (threads: Thread[], stage = 'mitigations') => {
+      const s = await fixture(threads)
+      s.current = { ...s.current, stage }
+      return s
+    }
+    const openList = () => {
+      fireEvent.click(screen.getByRole('button', { name: /awaiting you/ }))
+      return screen.getByRole('region', { name: 'Threads awaiting you' })
+    }
+    const tab = (name: string) => screen.getByRole('button', { name })
+    let scrolled: Element[]
+    const original = Element.prototype.scrollIntoView
+    beforeEach(() => {
+      scrolled = []
+      Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this) }
+    })
+    afterEach(() => { Element.prototype.scrollIntoView = original })
+
+    it('marks the pin and lists the thread in the header', async () => {
+      const { container } = await show(await fixture([answered('th-1', { type: 'element', id: 'orders-fn' }, 'It runs in a VPC')]))
+      await waitFor(() => expect(container.querySelector('[data-pin-id="th-1"]')!.classList.contains('pin-awaiting')).toBe(true))
+      expect(within(openList()).getByText('element orders-fn')).toBeTruthy()
+    })
+
+    it('an element entry selects the item on the Model tab and shows its thread', async () => {
+      await show(await atStage([answered('th-1', { type: 'element', id: 'orders-fn' }, 'It runs in a VPC')]))
+      expect(tab('Mitigations').getAttribute('aria-current')).toBe('page')
+      fireEvent.click(within(openList()).getByRole('button', { name: /element orders-fn/ }))
+      expect(tab('Model').getAttribute('aria-current')).toBe('page')
+      const inspector = screen.getByRole('heading', { name: 'Inspector' }).parentElement!
+      expect(within(inspector).getByText('It runs in a VPC')).toBeTruthy()
+      expect(within(inspector).getByText('Awaiting you — reply, or resolve when done')).toBeTruthy()
+    })
+
+    it('a threat entry opens the Threats tab, selects the threat and scrolls its card into view', async () => {
+      await show(await atStage([answered('th-1', { type: 'threat', id: 'T1' }, 'Revocation takes 5 minutes')]))
+      fireEvent.click(within(openList()).getByRole('button', { name: /T1 · Authorizer cache/ }))
+      expect(tab('Threats').getAttribute('aria-current')).toBe('page')
+      const card = document.querySelector('[data-threat="T1"]')!
+      expect(card.classList.contains('thr-selected')).toBe(true)
+      await waitFor(() => expect(scrolled).toContain(card))
+    })
+
+    it('a mitigation entry opens the Mitigations tab and scrolls to its card', async () => {
+      await show(await atStage([answered('th-1', { type: 'mitigation', id: 'M1' }, 'A WAF rule caps it')]))
+      fireEvent.click(tab('Model'))
+      fireEvent.click(within(openList()).getByRole('button', { name: /M1 · Add a WAF/ }))
+      expect(tab('Mitigations').getAttribute('aria-current')).toBe('page')
+      await waitFor(() => expect(scrolled).toContain(document.querySelector('[data-mitigation="M1"]')))
+    })
+
+    it('a canvas entry opens that canvas thread on the Model tab', async () => {
+      await show(await atStage([answered('th-1', { type: 'canvas', x: 11, y: 12 }, 'That gap is fine')]))
+      fireEvent.click(within(openList()).getByRole('button', { name: /Canvas pin/ }))
+      expect(tab('Model').getAttribute('aria-current')).toBe('page')
+      const section = screen.getByRole('heading', { name: 'Canvas thread' }).parentElement!
+      expect(within(section).getByText('That gap is fine')).toBeTruthy()
+    })
+
+    it('a stage entry switches to that stage', async () => {
+      await show(await atStage([answered('th-1', { type: 'stage', stage: 'threats' }, 'Threats are in')]))
+      fireEvent.click(within(openList()).getByRole('button', { name: /threats stage/ }))
+      expect(tab('Threats').getAttribute('aria-current')).toBe('page')
+      expect(screen.getByRole('heading', { name: 'Discussion · threats' })).toBeTruthy()
+    })
+
+    it('nothing awaits the user once the review is finished', async () => {
+      await show(await atStage([answered('th-1', { type: 'stage', stage: 'done' }, 'Rendering the README')], 'done'))
+      expect(screen.queryByRole('button', { name: /awaiting you/ })).toBeNull()
+    })
+  })
 })

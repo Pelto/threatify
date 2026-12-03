@@ -1,4 +1,5 @@
 import type { Point, PositionedDiagram } from '@core/render/layout.js'
+import { threadStatus } from '@core/review/threadModel.js'
 import type { Thread, ThreadTarget } from '@core/review/threads.js'
 import type { Pin } from './components/Diagram.js'
 
@@ -21,11 +22,14 @@ export function pinPosition(d: PositionedDiagram | null, t: ThreadTarget): Point
   return null
 }
 
-/** One pin per thread that is on the diagram, labelled with its message count. */
+/** One pin per thread that is on the diagram, labelled with its message count and flagged when resolved or awaiting the user. */
 export function threadPins(d: PositionedDiagram | null, threads: Thread[]): Pin[] {
   return threads.flatMap(t => {
     const p = pinPosition(d, t.target)
-    return p ? [{ id: t.id, x: p.x, y: p.y, label: String(t.messages.length), ...(t.resolved ? { resolved: true } : {}) }] : []
+    if (!p) return []
+    // pinned threads are never threat threads, so no model is needed to tell resolved from awaiting
+    const flag = t.resolved ? { resolved: true } : threadStatus(t, null) === 'awaiting' ? { awaiting: true } : {}
+    return [{ id: t.id, x: p.x, y: p.y, label: String(t.messages.length), ...flag }]
   })
 }
 

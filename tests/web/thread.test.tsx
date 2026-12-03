@@ -193,6 +193,38 @@ describe('Thread', () => {
     expect(screen.getByText('Agent is replying…')).toBeTruthy()
   })
 
+  it('awaiting status line once the agent has answered', () => {
+    const answered = [msg({ id: 'm-1', author: 'user', text: 'hi', answeredBy: 'm-2' }), msg({ id: 'm-2', author: 'agent', text: 'yo' }), msg({ id: 'm-3', author: 'event', text: 'an event' })]
+    const { container, unmount } = view(thread(answered))
+    expect(screen.getByText('Awaiting you — reply, or resolve when done')).toBeTruthy()
+    expect(container.querySelector('.thread')!.getAttribute('data-status')).toBe('awaiting')
+    unmount()
+    const tg: ThreadTarget = { type: 'threat', id: 'T1' }
+    const m = { ...({ elements: [], flows: [], boundaries: [], mitigations: [] } as object), threats: [{ id: 'T1', status: 'open' }] } as never
+    const { unmount: u2 } = render(<Thread target={tg} thread={thread(answered, { target: tg })} model={m} actions={actions()} />)
+    expect(screen.getByText('Awaiting you — reply, or triage the threat')).toBeTruthy()
+    u2()
+    render(<Thread target={target} thread={thread(answered)} model={null} actions={actions()} readOnly />)
+    expect(screen.queryByText(/Awaiting you/)).toBeNull() // nothing to do on a read-only page
+  })
+
+  it('no awaiting line while the user spoke last', () => {
+    view(thread([msg({ id: 'm-1', author: 'agent', text: 'yo' }), msg({ id: 'm-2', author: 'user', text: 'hi', answeredBy: 'm-9' })]))
+    expect(screen.queryByText(/Awaiting you/)).toBeNull()
+  })
+
+  it('a stage thread with an open stage event shows the agent as busy, not awaiting', () => {
+    const tg: ThreadTarget = { type: 'stage', stage: 'threats' }
+    const t = thread([msg({ id: 'm-1', author: 'agent', text: 'progress' })], { target: tg })
+    const events = [{ id: 'e-1', toStage: 'threats' as const, at: 'x', pickedUpAt: 'y' }]
+    const { unmount } = render(<Thread target={tg} thread={t} model={null} actions={actions()} events={events} />)
+    expect(screen.getByText('Agent is replying…')).toBeTruthy()
+    expect(screen.queryByText(/Awaiting you/)).toBeNull()
+    unmount()
+    render(<Thread target={tg} thread={t} model={null} actions={actions()} events={[{ ...events[0]!, answeredBy: 'm-1' }]} />)
+    expect(screen.getByText('Awaiting you — reply, or resolve when done')).toBeTruthy()
+  })
+
   it('a decide failure shows only under its own thread', async () => {
     const a = actions({ decide: vi.fn(async () => { throw new Error('already decided') }) })
     const c = change()

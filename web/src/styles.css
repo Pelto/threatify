@@ -27,6 +27,14 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: br
 .status { font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--bg-3); color: var(--muted); }
 .status-awaiting-user { color: var(--ok); }
 .not-listening { color: var(--warn); font-weight: 600; }
+.awaiting { position: relative; }
+button.awaiting-toggle { margin: 0; border-radius: 999px; color: var(--accent); border-color: var(--accent); background: none; }
+.awaiting-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: 340px; max-height: 50vh; overflow-y: auto; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 12px rgb(0 0 0 / .15); padding: 4px; }
+.awaiting-list ul { list-style: none; margin: 0; padding: 0; }
+.awaiting-list li button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; margin: 0; padding: 5px 8px; border: 0; border-radius: 6px; background: none; text-align: left; }
+.awaiting-list li button:hover:not(:disabled), .awaiting-list li button:focus-visible { background: var(--bg-3); }
+.awaiting-label { font-weight: 600; }
+.awaiting-excerpt { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .orphans summary { cursor: pointer; }
 .banner-error { background: var(--error-bg); color: var(--error); border-bottom: 1px solid var(--error); padding: 8px 16px; font-size: 13px; }
 .banner-confirm { background: var(--bg-3); border-bottom: 1px solid var(--accent); padding: 8px 16px; font-size: 13px; }
@@ -50,9 +58,12 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: br
 .diagram-zoom { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 2px; padding: 2px 4px; cursor: default; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
 .diagram-zoom button { margin: 0; min-width: 28px; }
 .zoom-level { min-width: 44px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
-.tf-overlay .pin circle { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.tf-overlay .pin circle { fill: var(--bg-2); stroke: var(--muted); stroke-width: 1.5; }
+.tf-overlay .pin text { fill: var(--fg); font: 700 11px system-ui, sans-serif; }
 .tf-overlay .pin-resolved { opacity: .45; }
-.tf-overlay .pin text { fill: #fff; font: 700 11px system-ui, sans-serif; }
+/* the agent has answered: solid accent, so "your turn" stands out from threads waiting on the agent */
+.tf-overlay .pin-awaiting circle { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.tf-overlay .pin-awaiting text { fill: #fff; }
 
 .inspector h4 { margin: 0 0 8px; font-size: 14px; }
 .inspector dl { margin: 0; }
@@ -133,6 +144,7 @@ button.link { border: 0; background: none; color: var(--accent); text-decoration
 .thread-msg.user { border-left: 3px solid var(--accent); }
 .thread-who { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .thread-event, .thread-status { font-size: 12px; }
+.thread-status.awaiting { color: var(--accent); }
 .thread-change { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
 .thread-change .op { font-family: ui-monospace, monospace; font-size: 12px; }
 .thread-change .stale { color: var(--warn); }

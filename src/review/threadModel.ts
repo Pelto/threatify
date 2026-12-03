@@ -1,5 +1,5 @@
 import { ENTITY_COLLECTION, type Model } from '../model/schema.js'
-import type { Message, Thread, ThreadTarget } from './threads.js'
+import type { Message, StageEvent, Thread, ThreadTarget } from './threads.js'
 
 // Pure (no Node imports) so the web bundle can import it without pulling in fs.
 
@@ -14,7 +14,8 @@ export const EXPLAIN_TEXT: Record<'threat' | 'mitigation' | 'element' | 'flow' |
 /** A user message or a notify event the agent has not answered yet. */
 export const isAskedOfAgent = (m: Message): boolean => !m.answeredBy && (m.author === 'user' || (m.author === 'event' && m.notify === true))
 
-export type ThreadStatus = 'idle' | 'queued' | 'replying' | 'resolved'
+/** `awaiting`: the agent has answered and the thread waits for the user to reply or resolve it. */
+export type ThreadStatus = 'idle' | 'queued' | 'replying' | 'awaiting' | 'resolved'
 
 /** Whether the thread counts as resolved: a threat thread follows the threat's triage, other threads their `resolved` flag. */
 export function isThreadResolved(t: Thread, model: Model | null): boolean {
@@ -26,18 +27,25 @@ export function isThreadResolved(t: Thread, model: Model | null): boolean {
   return t.resolved
 }
 
-/** Display status: a pending question (queued/replying) wins over resolved, so it is never hidden. */
-export function threadStatus(t: Thread, model: Model | null): ThreadStatus {
-  const q = queueState(t)
+/**
+ * Display status, in order of precedence: a pending question (queued/replying) is never hidden; then resolved;
+ * then awaiting when the agent spoke last (event lines do not count). Pass the stage events so that a stage
+ * thread whose stage change the agent is still answering counts as pending, not awaiting.
+ */
+export function threadStatus(t: Thread, model: Model | null, events: StageEvent[] = []): ThreadStatus {
+  const q = queueState(t, events)
   if (q !== 'idle') return q
-  return isThreadResolved(t, model) ? 'resolved' : 'idle'
+  if (isThreadResolved(t, model)) return 'resolved'
+  return t.messages.filter(m => m.author !== 'event').at(-1)?.author === 'agent' ? 'awaiting' : 'idle'
 }
 
-function queueState(t: Thread): 'idle' | 'queued' | 'replying' {
+function queueState(t: Thread, events: StageEvent[]): 'idle' | 'queued' | 'replying' {
   const asked = t.messages.filter(isAskedOfAgent)
   const stale = t.messages.flatMap(m => m.changes ?? []).filter(c => c.stale && !c.stale.answeredBy)
-  if (asked.length === 0 && stale.length === 0) return 'idle'
-  return asked.some(m => m.pickedUpAt) || stale.some(c => c.stale!.pickedUpAt) ? 'replying' : 'queued'
+  const target = t.target
+  const stage = target.type === 'stage' ? events.filter(e => e.toStage === target.stage && !e.answeredBy && !e.superseded) : []
+  if (asked.length === 0 && stale.length === 0 && stage.length === 0) return 'idle'
+  return asked.some(m => m.pickedUpAt) || stale.some(c => c.stale!.pickedUpAt) || stage.some(e => e.pickedUpAt) ? 'replying' : 'queued'
 }
 
 /** False for an item thread whose item is no longer in the model; canvas and stage threads are always on the page. */

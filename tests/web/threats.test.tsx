@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { useStageView } from '../../web/src/useStageView.js'
 import { loadModel } from '../../src/model/io.js'
 import { ThreatsTab } from '../../web/src/components/ThreatsTab.js'
@@ -8,7 +8,7 @@ import { MitigationsTab } from '../../web/src/components/MitigationsTab.js'
 import { StageBar } from '../../web/src/components/StageBar.js'
 import { EvidenceList } from '../../web/src/components/EvidenceList.js'
 import { AgentWorking } from '../../web/src/components/AgentWorking.js'
-import { agentWork, reviewCounts, threatsGate } from '../../web/src/agentWork.js'
+import { agentWork, awaitingEntries, reviewCounts, threatsGate } from '../../web/src/agentWork.js'
 import type { useThreads } from '../../web/src/useThreads.js'
 
 vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: vi.fn() } }))
@@ -299,6 +299,82 @@ describe('StageBar actions', () => {
   it('done stage has no actions', () => {
     render(<StageBar {...bar} stage="done" status="awaiting-user" view="model" />)
     expect(screen.queryByRole('button', { name: /return to/i })).toBeNull()
+  })
+})
+
+describe('threads awaiting the user', () => {
+  const at = (n: number) => `2026-11-29T10:0${n}:00.000Z`
+  const answered = (id: string, target: object, text: string, n = 1, over: object = {}) => ({
+    id, target, resolved: false,
+    messages: [msg(`${id}-q`, { answeredBy: `${id}-a`, at: at(0) }), msg(`${id}-a`, { author: 'agent', text, at: at(n) })], ...over,
+  })
+
+  it('awaitingEntries labels each awaiting thread with where it lives and the first line of the reply', async () => {
+    const model = await example()
+    const t1 = model.threats.find(t => t.id === 'T1')!
+    const m1 = model.mitigations[0]!
+    t1.status = 'open'
+    const f = {
+      threads: [
+        answered('th-1', { type: 'element', id: 'orders-fn' }, '\n## It runs in a VPC\nmore detail', 1),
+        answered('th-2', { type: 'threat', id: 'T1' }, 'Yes', 2),
+        answered('th-3', { type: 'mitigation', id: m1.id }, 'Use a WAF', 3),
+        answered('th-4', { type: 'canvas', x: 1, y: 2 }, 'That gap is fine', 4),
+        answered('th-5', { type: 'stage', stage: 'threats' }, 'Threats are in', 5),
+        answered('th-6', { type: 'element', id: 'gone-fn' }, 'orphan', 6), // not in the model
+        answered('th-7', { type: 'element', id: 'api-gw' }, 'resolved', 7, { resolved: true }),
+        { id: 'th-8', target: { type: 'flow', id: 'f1' }, resolved: false, messages: [msg('th-8-q')] }, // waiting for the agent
+      ],
+      events: [],
+    }
+    expect(awaitingEntries(model, f as never)).toEqual([
+      { id: 'th-5', label: 'threats stage', excerpt: 'Threats are in', stage: 'threats' },
+      { id: 'th-4', label: 'Canvas pin', excerpt: 'That gap is fine', stage: 'model' },
+      { id: 'th-3', label: `${m1.id} · ${m1.title}`, excerpt: 'Use a WAF', stage: 'mitigations' },
+      { id: 'th-2', label: `T1 · ${t1.title}`, excerpt: 'Yes', stage: 'threats' },
+      { id: 'th-1', label: 'element orders-fn', excerpt: 'It runs in a VPC', stage: 'model' },
+    ])
+    t1.status = 'accepted' // triage resolves a threat thread
+    expect(awaitingEntries(model, f as never).map(e => e.id)).not.toContain('th-2')
+  })
+
+  it('awaitingEntries leaves out a stage thread while its stage change is still being answered', async () => {
+    const model = await example()
+    const f = { threads: [answered('th-5', { type: 'stage', stage: 'threats' }, 'partial', 1)], events: [stageEvent()] }
+    expect(awaitingEntries(model, f as never)).toEqual([])
+  })
+
+  const entries = [
+    { id: 'th-1', label: 'element orders-fn', excerpt: 'It runs in a VPC', stage: 'model' as const },
+    { id: 'th-2', label: 'M1 · Add a WAF', excerpt: 'Use a WAF', stage: 'mitigations' as const },
+  ]
+
+  it('StageBar shows no indicator when nothing awaits the user', () => {
+    render(<StageBar {...bar} stage="threats" status="awaiting-user" view="threats" awaiting={[]} />)
+    expect(screen.queryByRole('button', { name: /awaiting you/i })).toBeNull()
+  })
+
+  it('StageBar indicator toggles a list; an entry navigates; unreachable stages are disabled', () => {
+    const onAwaiting = vi.fn()
+    render(<StageBar {...bar} stage="threats" status="awaiting-user" view="threats" awaiting={entries} onAwaiting={onAwaiting} />)
+    const toggle = screen.getByRole('button', { name: '2 awaiting you' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('region', { name: 'Threads awaiting you' })).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const list = screen.getByRole('region', { name: 'Threads awaiting you' })
+    const later = within(list).getByRole('button', { name: /M1 · Add a WAF/ }) as HTMLButtonElement
+    expect(later.disabled).toBe(true) // the Mitigations stage is not reached yet
+    fireEvent.click(within(list).getByRole('button', { name: /element orders-fn.*It runs in a VPC/ }))
+    expect(onAwaiting).toHaveBeenCalledWith('th-1')
+    expect(screen.queryByRole('region', { name: 'Threads awaiting you' })).toBeNull() // closes after navigating
+  })
+
+  it('StageBar list closes on Escape', () => {
+    render(<StageBar {...bar} stage="mitigations" status="awaiting-user" view="mitigations" awaiting={entries} />)
+    fireEvent.click(screen.getByRole('button', { name: '2 awaiting you' }))
+    fireEvent.keyDown(screen.getByRole('region', { name: 'Threads awaiting you' }), { key: 'Escape' })
+    expect(screen.queryByRole('region', { name: 'Threads awaiting you' })).toBeNull()
   })
 })
 

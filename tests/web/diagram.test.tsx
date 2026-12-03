@@ -7,6 +7,7 @@ import { defaultLayoutState } from '../../src/render/layoutState.js'
 import { Diagram } from '../../web/src/components/Diagram.js'
 import { fitView } from '../../web/src/zoom.js'
 import { StageBar } from '../../web/src/components/StageBar.js'
+import { threadPins } from '../../web/src/pins.js'
 
 afterEach(() => {
   cleanup()
@@ -85,6 +86,31 @@ describe('Diagram', () => {
     )
     await vi.waitFor(() => expect(container.querySelector('g[data-tf-id="orders-fn"]')).not.toBeNull())
     expect(container.querySelector('.tf-overlay [data-pin-id="p1"]')!.classList.contains('pin-resolved')).toBe(true)
+  })
+
+  it('marks pins of threads awaiting the user', async () => {
+    const model = await example()
+    const { container } = render(
+      <Diagram model={model} layout={defaultLayoutState(model)} {...handlers} pins={[{ id: 'p1', x: 50, y: 60, label: '1', awaiting: true }, { id: 'p2', x: 80, y: 60, label: '1' }]} />,
+    )
+    await vi.waitFor(() => expect(container.querySelector('g[data-tf-id="orders-fn"]')).not.toBeNull())
+    expect(container.querySelector('.tf-overlay [data-pin-id="p1"]')!.classList.contains('pin-awaiting')).toBe(true)
+    expect(container.querySelector('.tf-overlay [data-pin-id="p2"]')!.classList.contains('pin-awaiting')).toBe(false)
+  })
+})
+
+describe('threadPins', () => {
+  const at = '2026-01-01T00:00:00Z'
+  const canvas = (id: string, over: object) => ({ id, target: { type: 'canvas' as const, x: 1, y: 2 }, resolved: false, messages: [], ...over })
+  it('flags threads the agent has answered and the user has not resolved', () => {
+    const user = { id: 'm-1', author: 'user' as const, at, text: 'q', answeredBy: 'm-2' }
+    const agent = { id: 'm-2', author: 'agent' as const, at, text: 'a' }
+    const pins = threadPins(null, [
+      canvas('th-1', { messages: [user, agent] }),
+      canvas('th-2', { messages: [{ ...user, answeredBy: undefined }] }),
+      canvas('th-3', { messages: [user, agent], resolved: true }),
+    ])
+    expect(pins.map(p => [p.id, !!p.awaiting, !!p.resolved])).toEqual([['th-1', true, false], ['th-2', false, false], ['th-3', false, true]])
   })
 })
 
