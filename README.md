@@ -100,3 +100,7 @@ npm run e2e         # playwright
 ```
 
 Schema and workflow reference: `skills/threat-model/references/schema.md`. Design: `docs/superpowers/specs/2026-11-29-threatify-design.md`.
+
+## License
+
+[MIT](LICENSE)
