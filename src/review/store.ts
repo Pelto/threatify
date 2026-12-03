@@ -141,3 +141,15 @@ async function recordProgressLocked(folder: string, input: ProgressInput, now: D
 export function recordProgress(folder: string, input: ProgressInput, now: Date = new Date()): Promise<Draft> {
   return withReviewLock(folder, () => recordProgressLocked(folder, input, now))
 }
+
+/** Creates `review/.listening` if missing and bumps its mtime: the page reads it to show the agent is alive (waiting or replying). */
+export async function touchListening(folder: string): Promise<void> {
+  const file = path.join(reviewDir(folder), '.listening')
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  try {
+    const now = new Date()
+    await fs.utimes(file, now, now)
+  } catch {
+    await fs.writeFile(file, '')
+  }
+}

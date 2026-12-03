@@ -113,6 +113,6 @@ export function Inspector({ model, selection }: { model: Model; selection: Selec
     )
   }
 
-  // threat / mitigation detail arrives with Task 14
+  // threats and mitigations are shown in their own tabs; here the Inspector only shows the hint
   return hint
 }

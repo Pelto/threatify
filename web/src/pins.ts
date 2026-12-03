@@ -25,7 +25,7 @@ export function pinPosition(d: PositionedDiagram | null, t: ThreadTarget): Point
 export function threadPins(d: PositionedDiagram | null, threads: Thread[]): Pin[] {
   return threads.flatMap(t => {
     const p = pinPosition(d, t.target)
-    return p ? [{ id: t.id, x: p.x, y: p.y, label: String(t.messages.length) }] : []
+    return p ? [{ id: t.id, x: p.x, y: p.y, label: String(t.messages.length), ...(t.resolved ? { resolved: true } : {}) }] : []
   })
 }
 

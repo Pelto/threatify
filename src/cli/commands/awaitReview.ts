@@ -1,23 +1,10 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Command } from 'commander'
 import { compactHistory, currentStage, markPickedUp, pendingItems, readThreads } from '../../review/threads.js'
-import { isDrafting, readDraft, reviewDir } from '../../review/store.js'
+import { isDrafting, readDraft, touchListening } from '../../review/store.js'
 
 const POLL_MS = 500
 const TOUCH_MS = 5000
-
-/** Creates `review/.listening` if missing and bumps its mtime: the page reads it to show whether the agent is waiting. */
-async function touchListening(folder: string): Promise<void> {
-  const file = path.join(reviewDir(folder), '.listening')
-  await fs.mkdir(path.dirname(file), { recursive: true })
-  try {
-    const now = new Date()
-    await fs.utimes(file, now, now)
-  } catch {
-    await fs.writeFile(file, '')
-  }
-}
 
 export function register(program: Command): void {
   program

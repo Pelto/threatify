@@ -75,6 +75,16 @@ describe('Diagram', () => {
     )
     await vi.waitFor(() => expect(container.querySelector('g[data-tf-id="orders-fn"]')).not.toBeNull())
     expect(container.querySelector('.tf-overlay [data-pin-id="p1"]')).not.toBeNull()
+    expect(container.querySelector('.tf-overlay .pin-resolved')).toBeNull()
+  })
+
+  it('mutes resolved pins', async () => {
+    const model = await example()
+    const { container } = render(
+      <Diagram model={model} layout={defaultLayoutState(model)} {...handlers} pins={[{ id: 'p1', x: 50, y: 60, label: '1', resolved: true }]} />,
+    )
+    await vi.waitFor(() => expect(container.querySelector('g[data-tf-id="orders-fn"]')).not.toBeNull())
+    expect(container.querySelector('.tf-overlay [data-pin-id="p1"]')!.classList.contains('pin-resolved')).toBe(true)
   })
 })
 
@@ -312,8 +322,8 @@ describe('StageBar', () => {
   })
   it.each([
     ['drafting', 0, 'Agent is drafting the model…'],
-    ['agent-working', 1, 'Agent is working on 1 message…'],
-    ['agent-working', 3, 'Agent is working on 3 messages…'],
+    ['agent-working', 1, 'Agent is working on 1 item…'],
+    ['agent-working', 3, 'Agent is working on 3 items…'],
   ] as const)('status %s with %i queued', (status, working, text) => {
     render(<StageBar {...base} stage="model" status={status} working={working} queued={working} listeningAt={new Date().toISOString()} />)
     expect(screen.getByText(text)).toBeTruthy()

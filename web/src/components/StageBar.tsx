@@ -39,7 +39,7 @@ export type StageBarProps = {
 
 function statusText(status: StageBarProps['status'], working: number): string {
   if (status === 'drafting') return 'Agent is drafting the model…'
-  if (working > 0) return `Agent is working on ${working} ${working === 1 ? 'message' : 'messages'}…`
+  if (working > 0) return `Agent is working on ${working} ${working === 1 ? 'item' : 'items'}…`
   return 'Waiting for you'
 }
 

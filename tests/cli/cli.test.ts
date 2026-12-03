@@ -138,6 +138,7 @@ test('reply posts markdown from a file and from stdin', async () => {
   const a = await run(dir, 'reply', f, 'th-1', '--file', md)
   expect(a.code).toBe(0)
   expect(JSON.parse(a.stdout)).toEqual({ thread: 'th-1', message: 'm-2' })
+  expect((await fs.stat(path.join(f, 'review', '.listening'))).isFile()).toBe(true) // reply is a heartbeat too
   const b = await new Promise<{ code: number; stdout: string }>(resolve => {
     const p = execFile('npx', ['tsx', CLI, 'reply', f, 'th-1', '--file', '-'], (e, stdout) =>
       resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0, stdout }),

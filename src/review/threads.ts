@@ -548,9 +548,10 @@ export function reviewStatus(
   opts: { drafting: boolean; modelExists: boolean },
 ): { stage: Stage; status: 'drafting' | 'agent-working' | 'awaiting-user'; working: number; queued: number; pendingStage?: { toStage: Stage; since: string } } {
   const pending = pendingItems(f)
-  const working = pending.threads.length + pending.stages.length
+  const count = (p: typeof pending) => p.threads.reduce((n, t) => n + t.pending.length, 0) + p.stages.length
+  const working = count(pending)
   const fresh = pendingItems(f, { newOnly: true })
-  const queued = fresh.threads.length + fresh.stages.length
+  const queued = count(fresh)
   const stage = currentStage(f)
   const status = opts.drafting || !opts.modelExists ? 'drafting' : working > 0 ? 'agent-working' : 'awaiting-user'
   const last = pending.stages.at(-1)

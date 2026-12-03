@@ -48,6 +48,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: br
 .diagram-zoom button { margin: 0; min-width: 28px; }
 .zoom-level { min-width: 44px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tf-overlay .pin circle { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+.tf-overlay .pin-resolved { opacity: .45; }
 .tf-overlay .pin text { fill: #fff; font: 700 11px system-ui, sans-serif; }
 
 .inspector h4 { margin: 0 0 8px; font-size: 14px; }

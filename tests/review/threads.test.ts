@@ -482,6 +482,15 @@ test('reviewStatus counts working items and exposes pendingStage', async () => {
   expect(reviewStatus(await readThreads(dir), base)).toMatchObject({ working: 2, queued: 0 })
 })
 
+test('reviewStatus counts pending items, not threads', async () => {
+  await postMessage(dir, el, { text: 'one' })
+  await postMessage(dir, el, { text: 'two' })
+  await postMessage(dir, { type: 'stage', stage: 'model' }, { text: 'three' })
+  const f = await readThreads(dir)
+  expect(f.threads.length).toBeLessThan(pendingItems(f).threads.reduce((n, t) => n + t.pending.length, 0))
+  expect(reviewStatus(f, { drafting: false, modelExists: true })).toMatchObject({ working: 3, queued: 3 })
+})
+
 const addThreat = (id: string): ChangeItem => ({
   kind: 'change',
   reason: 'r',

@@ -261,7 +261,7 @@ describe('header listening state', () => {
   })
   it('does not warn while the agent works on items it already picked up', () => {
     render(<StageBar {...bar} stage="model" status="agent-working" working={1} queued={0} listeningAt={null} />)
-    expect(screen.getByText('Agent is working on 1 message…')).toBeTruthy()
+    expect(screen.getByText('Agent is working on 1 item…')).toBeTruthy()
     expect(screen.queryByText('Agent is not listening')).toBeNull()
   })
   it('shows it at once when never listening, and not when nothing is queued', () => {

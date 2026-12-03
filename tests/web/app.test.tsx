@@ -103,7 +103,7 @@ describe('App', () => {
     const listeningAt = '2026-11-29T10:00:10.000Z'
     api.getState.mockResolvedValue(await fixture([], { working: 2, listeningAt }))
     render(<App />)
-    await screen.findByText('Agent is working on 2 messages…')
+    await screen.findByText('Agent is working on 2 items…')
     expect(screen.queryByText('Agent is not listening')).toBeNull()
     act(() => { vi.advanceTimersByTime(16_000) })
     expect(screen.getByText('Agent is not listening')).toBeTruthy()

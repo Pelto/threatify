@@ -47,6 +47,8 @@ export function App() {
   const allThreads = state?.threads.threads
   const canvasThreads = threads.canvasThreads
   const pins = useMemo(() => {
+    // Pin rule: element/flow/boundary threads are shown only while unresolved (the item itself stays selectable);
+    // canvas threads have no other way to be reached, so they always keep a pin, drawn muted once resolved.
     const items = (allThreads ?? []).filter(t => !t.resolved && (t.target.type === 'element' || t.target.type === 'flow' || t.target.type === 'boundary'))
     return threadPins(diagram, [...items, ...canvasThreads])
   }, [diagram, allThreads, canvasThreads])

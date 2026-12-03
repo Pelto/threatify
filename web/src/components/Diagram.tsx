@@ -9,7 +9,7 @@ import {
   MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, constrain, fitView, panBy, resetView, wheelPixels, wheelZoomFactor, zoomAt, type View,
 } from '../zoom.js'
 
-export type Pin = { id: string; x: number; y: number; label: string }
+export type Pin = { id: string; x: number; y: number; label: string; /** drawn muted */ resolved?: boolean }
 
 export type DiagramProps = {
   model: Model
@@ -256,7 +256,7 @@ export function Diagram(props: DiagramProps) {
         {diagram && (
           <svg className="tf-overlay" viewBox={`0 0 ${w} ${h}`} width={w} height={h} aria-hidden="true">
             {pins.map(p => (
-              <g key={p.id} data-pin-id={p.id} className="pin">
+              <g key={p.id} data-pin-id={p.id} className={p.resolved ? 'pin pin-resolved' : 'pin'}>
                 <circle cx={p.x} cy={p.y} r={10} />
                 <text x={p.x} y={p.y + 4} textAnchor="middle">{p.label}</text>
               </g>
