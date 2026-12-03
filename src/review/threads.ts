@@ -331,6 +331,36 @@ const appendEvent = (f: ThreadsFile, thread: Thread, text: string, at: string, n
   return m
 }
 
+const addedId = (op: ChangeItem['ops'][number]): string | undefined => {
+  if (op.op !== 'add' || typeof op.value !== 'object' || op.value === null) return undefined
+  const id = (op.value as { id?: unknown }).id
+  return typeof id === 'string' ? id : undefined
+}
+
+/** Warns when an add op re-proposes an entity id that an undecided, non-stale change already adds. Not an error: the user may reject one of them. */
+function pendingIdClashes(f: ThreadsFile, changes: ChangeItem[]): Issue[] {
+  const pending = f.threads.flatMap(t =>
+    t.messages.flatMap(m => (m.changes ?? []).filter(c => !c.decision && !c.stale).map(c => ({ c, thread: t.id }))),
+  )
+  const out: Issue[] = []
+  for (const [n, item] of changes.entries()) {
+    for (const [k, op] of item.ops.entries()) {
+      const id = addedId(op)
+      if (id === undefined || op.op !== 'add') continue
+      const hit = pending.find(p => p.c.ops.some(o => o.op === 'add' && o.entity === op.entity && addedId(o) === id))
+      if (hit) {
+        out.push({
+          level: 'warning',
+          code: 'id-pending',
+          path: `changes.${n}.ops.${k}`,
+          message: `${op.entity} "${id}" is already proposed in ${hit.c.id} (${hit.thread}), still undecided; pick another id or update that proposal`,
+        })
+      }
+    }
+  }
+  return out
+}
+
 /** The agent answers a thread (`th-N`) or a stage event (`e-N`), optionally proposing changes. Nothing is written on invalid input. */
 export function reply(
   folder: string,
@@ -366,6 +396,7 @@ export function reply(
         const loaded = await loadModel(folder)
         if (!loaded.ok) throw new ConflictError('model.yaml cannot be loaded')
         issues.push(...(await checkChanges(folder, loaded.model, changes)))
+        issues.push(...pendingIdClashes(f, changes))
       }
       // a possible-secret warning is an error here: nothing the agent writes may carry a secret into the review or model
       if (issues.some(i => i.level === 'error' || i.code === 'possible-secret')) return { ok: false as const, issues }

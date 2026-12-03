@@ -102,7 +102,7 @@ You enter this stage when `await-review` returns a stage item with `toStage: "th
 
 - [ ] Read `references/checklists/core.md`, plus the checklist for each provider in the model (`aws.md`, `azure.md`, `gcp.md`).
 - [ ] Sweep the model as `core.md` describes: STRIDE per element kind, extra care at boundary-crossing flows and auth checkpoints, and the cross-cutting themes. Add the provider checklist items that apply.
-- [ ] For each candidate, apply rules 6 and 7: look for existing controls first, then write a specific, evidenced threat. Status `mitigated` if controls cover it, otherwise `open`. Use `T1`, `T2`, ... ids that do not clash with existing ones.
+- [ ] For each candidate, apply rules 6 and 7: look for existing controls first, then write a specific, evidenced threat. Status `mitigated` if controls cover it, otherwise `open`. Use `T1`, `T2`, ... ids that do not clash with existing ones or with proposals still undecided.
 - [ ] If the user revisits the stage (forward again after Return), add only what is missing. Do not re-sweep.
 
 The user sets a status on each threat on the page (`mitigate`, `accepted`, `not-applicable`, or leaves `open`) with a rationale for accepted and not-applicable. The server applies that to `model.yaml` itself. Do not re-apply it and do not write ops for it. Respond to messages in a threat's thread as in "Responding to messages".

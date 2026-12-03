@@ -447,3 +447,55 @@ test('reviewStatus counts working items and exposes pendingStage', async () => {
   await markPickedUp(dir, picked)
   expect(reviewStatus(await readThreads(dir), base)).toMatchObject({ working: 2, queued: 0 })
 })
+
+const addThreat = (id: string): ChangeItem => ({
+  kind: 'change',
+  reason: 'r',
+  ops: [
+    {
+      op: 'add',
+      entity: 'threat',
+      value: {
+        id,
+        title: 'New threat',
+        targets: ['orders-fn'],
+        stride: ['T'],
+        narrative: 'A narrative.',
+        evidence: [{ kind: 'asserted', reason: 'seen' }],
+        likelihood: 'low',
+        impact: 'low',
+        status: 'open',
+      },
+    },
+  ],
+})
+
+test('reply warns id-pending when an undecided proposal already adds the same id, and still posts', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'a', changes: [addThreat('T9')] })
+  const r = await reply(dir, 'th-1', { text: 'b', changes: [addThreat('T9')] })
+  expect(r).toHaveProperty('message')
+  const w = (r as { warnings?: { level: string; code: string; path: string; message: string }[] }).warnings!
+  expect(w).toHaveLength(1)
+  expect(w[0]).toMatchObject({ level: 'warning', code: 'id-pending', path: 'changes.0.ops.0' })
+  expect(w[0]!.message).toContain('ch-1')
+  expect(w[0]!.message).toContain('th-1')
+  expect((await readThreads(dir)).threads[0]!.messages.flatMap(m => m.changes ?? [])).toHaveLength(2)
+})
+
+test('reply refuses the same id added twice in one reply (cumulative validation already errors)', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  const r = await reply(dir, 'th-1', { text: 'a', changes: [addThreat('T9'), addThreat('T9')] })
+  expect(r).toHaveProperty('ok', false)
+})
+
+test('reply does not warn about a decided or stale earlier proposal', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await reply(dir, 'th-1', { text: 'a', changes: [addThreat('T9'), addThreat('T8')] })
+  await decideChange(dir, 'ch-1', { decision: 'reject' })
+  const f = await readThreads(dir)
+  f.threads[0]!.messages.flatMap(m => m.changes ?? []).find(c => c.id === 'ch-2')!.stale = { error: 'x', at: 'now' }
+  await fs.writeFile(path.join(dir, 'review/threads.json'), JSON.stringify(f))
+  const r = await reply(dir, 'th-1', { text: 'b', changes: [addThreat('T9'), addThreat('T8')] })
+  expect(r).toEqual({ thread: 'th-1', message: 'm-3' })
+})
