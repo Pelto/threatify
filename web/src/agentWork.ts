@@ -40,7 +40,7 @@ export function reviewCounts(model: Model | null, f: ThreadsFile): { unresolved:
 export type AwaitingEntry = {
   /** Thread id. */
   id: string
-  /** Where the thread lives, e.g. `element orders-fn`, `T3 · <title>`, `Canvas pin`, `threats stage`. */
+  /** Where the thread lives, e.g. `element orders-fn`, `T3 · <title>`, `Canvas pin near orders-fn`, `threats stage`. */
   label: string
   /** First line of the agent's latest message. */
   excerpt: string
@@ -50,7 +50,7 @@ export type AwaitingEntry = {
 
 function entryFor(model: Model | null, t: Thread): Omit<AwaitingEntry, 'excerpt'> {
   const target = t.target
-  if (target.type === 'canvas') return { id: t.id, label: 'Canvas pin', stage: 'model' }
+  if (target.type === 'canvas') return { id: t.id, label: target.anchor ? `Canvas pin near ${target.anchor.id}` : 'Canvas pin', stage: 'model' }
   if (target.type === 'stage') return { id: t.id, label: `${target.stage} stage`, stage: target.stage }
   if (target.type === 'threat' || target.type === 'mitigation') {
     const items: { id: string; title: string }[] = target.type === 'threat' ? model?.threats ?? [] : model?.mitigations ?? []

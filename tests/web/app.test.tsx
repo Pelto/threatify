@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { loadModel } from '../../src/model/io.js'
+import { buildVisibleGraph } from '../../src/render/graph.js'
+import { layoutDiagram } from '../../src/render/layout.js'
 import { defaultLayoutState } from '../../src/render/layoutState.js'
 import type { Thread } from '../../src/review/threads.js'
 
@@ -76,7 +78,30 @@ describe('App', () => {
     const box = within(section).getByLabelText('Reply')
     fireEvent.change(box, { target: { value: 'what is this gap?' } })
     fireEvent.keyDown(box, { key: 'Enter' })
-    await waitFor(() => expect(api.postThread).toHaveBeenCalledWith({ target: { type: 'canvas', x: 11, y: 12 }, text: 'what is this gap?' }))
+    await waitFor(() => expect(api.postThread).toHaveBeenCalledWith({ target: expect.objectContaining({ type: 'canvas', x: 11, y: 12 }), text: 'what is this gap?' }))
+  })
+
+  it('a new canvas thread carries the item it is anchored to and what is near it', async () => {
+    const s = await fixture()
+    const d = await layoutDiagram(buildVisibleGraph(s.model, s.layout), s.layout)
+    const n = d.nodes.find(x => x.id === 'orders-fn')!
+    const { container } = await show(s)
+    // just below orders-fn, on empty canvas
+    const pt = { x: Math.round(n.x + n.width / 2), y: Math.round(n.y + n.height + 10) }
+    fireEvent.click(container.querySelector('rect.tf-bg')!, { clientX: pt.x, clientY: pt.y })
+    const section = (await screen.findByRole('heading', { name: 'Canvas thread' })).parentElement!
+    const box = within(section).getByLabelText('Reply')
+    fireEvent.change(box, { target: { value: 'and here?' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(api.postThread).toHaveBeenCalledTimes(1))
+    const { target } = (api.postThread.mock.calls[0] as unknown as [{ target: Record<string, unknown> }])[0]
+    expect(target).toMatchObject({
+      type: 'canvas', ...pt,
+      anchor: { type: 'element', id: 'orders-fn', dx: Math.round(pt.x - n.x - n.width), dy: Math.round(pt.y - n.y) },
+      near: { elements: expect.arrayContaining(['orders-fn']) },
+    })
+    expect((target.near as { elements: string[] }).elements[0]).toBe('orders-fn')
+    expect((target.near as { boundary?: string }).boundary).toBe(n.boundary)
   })
 
   it('canvas threads are pinned and a click on the pin shows the thread', async () => {
@@ -223,6 +248,12 @@ describe('App', () => {
       expect(tab('Model').getAttribute('aria-current')).toBe('page')
       const section = screen.getByRole('heading', { name: 'Canvas thread' }).parentElement!
       expect(within(section).getByText('That gap is fine')).toBeTruthy()
+    })
+
+    it('an anchored canvas entry is labelled with the item it is pinned near', async () => {
+      const target = { type: 'canvas' as const, x: 11, y: 12, anchor: { type: 'element' as const, id: 'orders-fn', dx: 5, dy: 5 } }
+      await show(await atStage([answered('th-1', target, 'That gap is fine')]))
+      expect(within(openList()).getByRole('button', { name: /Canvas pin near orders-fn/ })).toBeTruthy()
     })
 
     it('a stage entry switches to that stage', async () => {

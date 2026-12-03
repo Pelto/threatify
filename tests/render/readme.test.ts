@@ -140,6 +140,12 @@ test('corrections come from thread decisions', () => {
         resolved: false,
         messages: [{ id: 'm-3', author: 'agent', at, text: 'z', changes: [{ id: 'ch-6', kind: 'change', reason: 'Add a box', ops: [], decision: { decision: 'accept', at } }] }],
       },
+      {
+        id: 'th-4',
+        target: { type: 'canvas', x: 1, y: 2, anchor: { type: 'element', id: 'orders-fn', dx: 4, dy: 5 }, near: { elements: ['orders-fn'], flows: [] } },
+        resolved: false,
+        messages: [{ id: 'm-4', author: 'agent', at, text: 'w', changes: [{ id: 'ch-7', kind: 'change', reason: 'Add a queue', ops: [], decision: { decision: 'accept', at } }] }],
+      },
     ],
   }
   expect(corrections(threads)).toEqual([
@@ -147,6 +153,7 @@ test('corrections come from thread decisions', () => {
     'orders-fn (override): Looks fine — user: I know it is on',
     'threats (agent pushback upheld): WAF is there',
     'canvas: Add a box',
+    'canvas near orders-fn: Add a queue',
   ])
   const out = renderReadme(model, threads, opts)
   expect(out).toContain('- orders-fn: Fix the flow label')

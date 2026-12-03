@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { PositionedDiagram } from '@core/render/layout.js'
 import { buildVisibleGraph } from '@core/render/graph.js'
 import { threatBadges } from '@core/render/svg.js'
-import type { Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
+import type { CanvasTarget, Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
 import { Diagram } from './components/Diagram.js'
 import { Inspector, Section } from './components/Inspector.js'
 import { ThreatsTab } from './components/ThreatsTab.js'
@@ -15,7 +15,7 @@ import { useThreads } from './useThreads.js'
 import { postStage, postTriage } from './api.js'
 import { threatHighlight, useStageView } from './useStageView.js'
 import { agentWork, awaitingEntries, reviewCounts, threatsGate } from './agentWork.js'
-import { canvasThreadAt, threadPins } from './pins.js'
+import { canvasTarget, canvasThreadAt, threadPins } from './pins.js'
 import { previewOf } from './proposalPreview.js'
 import { useLayout, useWorkspace, type Selection } from './useWorkspace.js'
 
@@ -26,7 +26,7 @@ function scrollToCard(attr: 'threat' | 'mitigation', id: string) {
 }
 
 const targetLabel = (t: ThreadTarget): string =>
-  t.type === 'canvas' ? `Canvas (${t.x}, ${t.y})` : t.type === 'stage' ? `${t.stage} stage` : `${t.type} ${t.id}`
+  t.type === 'canvas' ? (t.anchor ? `Canvas pin near ${t.anchor.id}` : `Canvas (${t.x}, ${t.y})`) : t.type === 'stage' ? `${t.stage} stage` : `${t.type} ${t.id}`
 
 export function App() {
   const { state, error } = useWorkspace()
@@ -34,8 +34,8 @@ export function App() {
   const { layout, nudge, toggleGroup, error: layoutError } = useLayout(state?.layout)
 
   const [diagram, setDiagram] = useState<PositionedDiagram | null>(null)
-  /** The canvas point a new thread is being composed for, or the id of the canvas thread being shown. */
-  const [composer, setComposer] = useState<{ x: number; y: number } | null>(null)
+  /** The canvas target (point, anchor, context) a new thread is being composed for, or the id of the canvas thread being shown. */
+  const [composer, setComposer] = useState<CanvasTarget | null>(null)
   const [canvasThread, setCanvasThread] = useState<string | null>(null)
   const [stageError, setStageError] = useState<string | null>(null)
   /** A threat or mitigation card to scroll to once its tab has rendered. */
@@ -141,8 +141,8 @@ export function App() {
               onSelect={s => { setSelection(s); setComposer(null); setCanvasThread(null) }}
               onCanvasClick={pt => {
                 setSelection(null)
-                const hit = canvasThreadAt(canvasThreads, pt)
-                setComposer(hit || readOnly || drafting ? null : { x: Math.round(pt.x), y: Math.round(pt.y) })
+                const hit = canvasThreadAt(diagram, canvasThreads, pt)
+                setComposer(hit || readOnly || drafting ? null : canvasTarget(diagram, pt))
                 setCanvasThread(hit?.id ?? null)
               }}
               onNudge={nudge}
@@ -172,7 +172,7 @@ export function App() {
           {(composer || shownCanvas) && (
             <Section title="Canvas thread">
               {composer
-                ? <Thread key={`new-${composer.x}-${composer.y}`} target={{ type: 'canvas', x: composer.x, y: composer.y }} model={live} actions={composerActions} collapsible={false} />
+                ? <Thread key={`new-${composer.x}-${composer.y}`} target={composer} model={live} actions={composerActions} collapsible={false} />
                 : shownCanvas && <Thread key={shownCanvas.id} target={shownCanvas.target} thread={shownCanvas} model={live} readOnly={readOnly} actions={threads} />}
             </Section>
           )}

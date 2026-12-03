@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { ConflictError, isDrafting, readDraft, reviewDir } from '../review/store.js'
 import {
+  CanvasTargetSchema,
   NotFoundError,
   decideChange,
   postMessage,
@@ -61,7 +62,7 @@ const PostBody = z.object({ text: z.string(), explain: z.boolean().optional() })
 const NewThreadBody = PostBody.extend({
   target: z.union([
     z.object({ type: z.enum(['element', 'flow', 'boundary', 'threat', 'mitigation']), id: nonEmpty }),
-    z.object({ type: z.literal('canvas'), x: z.number(), y: z.number() }),
+    CanvasTargetSchema,
     z.object({ type: z.literal('stage'), stage: z.enum(['model', 'threats', 'mitigations', 'done']) }),
   ]),
 })

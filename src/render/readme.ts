@@ -100,7 +100,10 @@ function renderThreat(model: Model, t: Threat): string {
 export function corrections(threads: ThreadsFile): string[] {
   const lines: string[] = []
   for (const t of threads.threads) {
-    const label = t.target.type === 'canvas' ? 'canvas' : t.target.type === 'stage' ? t.target.stage : t.target.id
+    const target = t.target
+    const label = target.type === 'canvas'
+      ? (target.anchor ? `canvas near ${target.anchor.id}` : 'canvas')
+      : target.type === 'stage' ? target.stage : target.id
     for (const m of t.messages) {
       for (const c of m.changes ?? []) {
         const d = c.decision

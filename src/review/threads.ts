@@ -25,9 +25,33 @@ export type Stage = z.infer<typeof StageSchema>
 
 const ItemTypeSchema = z.enum(['element', 'flow', 'boundary', 'threat', 'mitigation'])
 
+/** The diagram item a canvas pin belongs to, and the pin's offset from that item's pin point. */
+export const CanvasAnchorSchema = z.strictObject({
+  type: z.enum(['element', 'flow', 'boundary']),
+  id: nonEmpty,
+  dx: z.number(),
+  dy: z.number(),
+})
+/** What lay around a canvas pin when it was placed, nearest first: context for the agent. */
+export const CanvasNearSchema = z.strictObject({
+  boundary: nonEmpty.optional(),
+  elements: z.array(nonEmpty).max(3),
+  flows: z.array(nonEmpty).max(3),
+})
+export const CanvasTargetSchema = z.strictObject({
+  type: z.literal('canvas'),
+  x: z.number(),
+  y: z.number(),
+  anchor: CanvasAnchorSchema.optional(),
+  near: CanvasNearSchema.optional(),
+})
+export type CanvasAnchor = z.infer<typeof CanvasAnchorSchema>
+export type CanvasNear = z.infer<typeof CanvasNearSchema>
+export type CanvasTarget = z.infer<typeof CanvasTargetSchema>
+
 const ThreadTargetSchema = z.union([
   z.strictObject({ type: ItemTypeSchema, id: nonEmpty }),
-  z.strictObject({ type: z.literal('canvas'), x: z.number(), y: z.number() }),
+  CanvasTargetSchema,
   z.strictObject({ type: z.literal('stage'), stage: StageSchema }),
 ])
 export type ThreadTarget = z.infer<typeof ThreadTargetSchema>

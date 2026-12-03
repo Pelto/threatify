@@ -376,6 +376,22 @@ test('state carries threads, review status and listeningAt', async () => {
   expect(Date.now() - Date.parse(s.listeningAt)).toBeLessThan(10_000)
 })
 
+test('canvas threads accept an anchor and near context and refuse malformed ones', async () => {
+  await start()
+  const target = {
+    type: 'canvas', x: 40, y: 50,
+    anchor: { type: 'flow', id: 'f1', dx: 3, dy: 4 },
+    near: { elements: ['orders-fn'], flows: ['f1'] },
+  }
+  const r = await post('/api/threads', { target, text: 'here' })
+  expect(r.status).toBe(200)
+  expect((await r.json()).thread.target).toEqual(target)
+  expect((await post('/api/threads', { target: { type: 'canvas', x: 1, y: 2 }, text: 'old shape' })).status).toBe(200)
+  expect((await post('/api/threads', { target: { ...target, anchor: { type: 'stage', id: 'x', dx: 0, dy: 0 } }, text: 'x' })).status).toBe(422)
+  expect((await post('/api/threads', { target: { ...target, near: { elements: ['a', 'b', 'c', 'd'], flows: [] } }, text: 'x' })).status).toBe(422)
+  expect((await post('/api/threads', { target: { ...target, near: { elements: [''], flows: [] } }, text: 'x' })).status).toBe(422)
+})
+
 test('threads: post, append, resolve, reopen; 422 bad body, 404 unknown, 409 on threat resolve', async () => {
   await start()
   const a = await post('/api/threads', { target: el, text: 'one' })

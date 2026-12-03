@@ -68,6 +68,39 @@ test('canvas posts always open a new thread', async () => {
   expect((await postMessage(dir, c, { text: 'b' })).thread.id).toBe('th-2')
 })
 
+test('a canvas target keeps its anchor and near context, and pending items carry them to the agent', async () => {
+  const c = {
+    type: 'canvas' as const, x: 300, y: 120,
+    anchor: { type: 'element' as const, id: 'orders-fn', dx: 10, dy: -4 },
+    near: { boundary: 'aws', elements: ['orders-fn', 'orders-db'], flows: ['f1'] },
+  }
+  await postMessage(dir, c, { text: 'what about here?' })
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.target).toEqual(c)
+  const p = pendingItems(f)
+  expect(p.threads[0]!.target).toEqual(c)
+  expect(compactHistory(p.threads[0]!).target).toEqual(c)
+  // older canvas threads without the context still read
+  await postMessage(dir, { type: 'canvas', x: 1, y: 2 }, { text: 'plain' })
+  expect((await readThreads(dir)).threads[1]!.target).toEqual({ type: 'canvas', x: 1, y: 2 })
+})
+
+test('malformed canvas anchors and near lists are refused', async () => {
+  const bad = [
+    { anchor: { type: 'threat', id: 'T1', dx: 0, dy: 0 } },
+    { anchor: { type: 'element', id: '', dx: 0, dy: 0 } },
+    { anchor: { type: 'element', id: 'a', dx: '1', dy: 0 } },
+    { anchor: { type: 'element', id: 'a', dx: 0, dy: 0, extra: 1 } },
+    { near: { elements: ['a', 'b', 'c', 'd'], flows: [] } },
+    { near: { elements: [], flows: [''] } },
+    { near: { elements: [] } },
+    { near: { boundary: '', elements: [], flows: [] } },
+  ]
+  for (const extra of bad) {
+    await expect(postMessage(dir, { type: 'canvas', x: 1, y: 2, ...extra } as never, { text: 'a' })).rejects.toBeInstanceOf(ConflictError)
+  }
+})
+
 test('posting reopens a resolved thread', async () => {
   await postMessage(dir, el, { text: 'a' })
   expect((await setResolved(dir, 'th-1', true)).resolved).toBe(true)
