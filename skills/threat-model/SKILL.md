@@ -36,15 +36,15 @@ Read these before you start. They are what separates a useful model from noise.
 1. **Evidence on everything.** Every boundary, element, flow, principal, threat and existing control has at least one evidence entry, of one of four kinds: `file`, `resource`, `verified`, `asserted`. Formats and examples are in `references/schema.md`. `file` refs are `org/repo/path:line` or `org/repo/path:start-end`, and `org/repo` must be in `scope.repos` with a commit. Repo names are exactly `org/repo` (two parts): GitLab subgroups are not supported yet.
 2. **Never invent evidence.** Cite a file and line only after you read that line at the snapshot commit. Record a `verified` entry only for a check you actually ran or the user actually did. If you cannot back a claim, ask the user and record `asserted` with their reason.
 3. **Validate after every write.** Run `threatify validate <folder>` after every write to `model.yaml`. `reply` checks the changes you attach against the current model and refuses a broken one. Fix all errors before continuing. Treat `possible-secret` warnings as errors: `reply` refuses a reply whose text, change reasons, pushback messages or evidence output look like a secret.
-4. **Edit `model.yaml` directly only for the first draft** (until `progress --done`). After that, change the model only through `reply --changes`: the user accepts or rejects each change on the page and the server applies it. Never touch `README.md` or `diagram.svg`. They are generated.
+4. **Edit `model.yaml` directly only for the first draft** (until `progress --done`) **and to fix validation errors once the review is done** (step 8). In between, change the model only through `reply --changes`, also when the user asks for a change in the terminal: the user accepts or rejects each change on the page and the server applies it. Never touch `README.md` or `diagram.svg`. They are generated.
 5. **Push back, never silently comply.** If a user message contradicts the evidence (the message says the function is outside the VPC, the IaC says it is inside), attach a `pushback` item quoting the evidence. The user may override it on the page with a reason. Do not apply the change yourself, and do not argue again once they override.
 6. **Check existing controls first.** Before you raise a threat, look for controls that already cover it (config, IAM conditions, WAF, validation in code, network placement). If they cover it, record the threat with status `mitigated`, list them in `existingControls` with evidence, and move on. Do not leave covered threats open.
 7. **No generic STRIDE filler.** No "an attacker could spoof X" per arrow. Each threat names a concrete element, flow or boundary, describes the attack in terms of this system in `narrative`, cites the code or IaC it rests on, and carries likelihood and impact. Set `checklistRef` when a checklist item prompted it. Fewer, specific, evidenced threats beat many vague ones.
 8. **Cloud access is read-only.** Follow `references/cloud-readonly.md`. Name the profile and account to the user before the first call. Redact secrets, env var values, tokens and connection strings to `«redacted»`, and store only the excerpt that supports the claim.
 9. **One environment per model.** Default to `prod`. If the request or repo does not make it clear, ask. Resolve per-environment IaC config for that environment (see `references/discovery.md`).
 10. **Drift.** When IaC (`file`) and the deployed state (`verified`) disagree about the same property, record both, model the deployed value, and raise the drift as a threat.
-11. **Ask in the terminal, one question at a time.** Use it for scope ambiguity, sources, environment and missing repo paths. Do not ask the user to read files you can read.
-12. **Always include the workspace link.** Any terminal message that points the user at the page (workspace opened, draft ready, reply posted, stage answered, await timed out, final summary while the server runs) contains the full URL from `serve`, `?key=` included, as a clickable link. Never write "on the page" or "in the workspace" without it: the user should never have to ask for the link. If you no longer have it, run `threatify serve <folder>` (idempotent: it prints the running server's URL). The key goes only in terminal messages to the user, never in `progress` text, replies, model files or commits.
+11. **Two channels, both always valid.** The user works in the terminal and on the page, often at the same time. Until the draft is done, ask in the terminal, one question at a time (scope, sources, environment, repo paths), and never ask the user to read files you can read. During review, answer where the user asked: a terminal message in the terminal, a thread message in its thread. Do not carry one discussion on in both; mention the other channel only to point at something there. Model changes always go through the page (rule 4, step 4). Only the user resolves threads.
+12. **Always include the workspace link.** Any terminal message that points the user at the page (workspace opened, draft ready, reply or proposal posted, stage answered, final summary while the server runs) contains the full URL from `serve`, `?key=` included, as a clickable link. Never write "on the page" or "in the workspace" without it: the user should never have to ask for the link. If you no longer have it, run `threatify serve <folder>` (idempotent: it prints the running server's URL). The key changes whenever the server restarts, so post the link `serve` printed last. The key goes only in terminal messages to the user, never in `progress` text, replies, model files or commits.
 
 ## Workflow
 
@@ -52,6 +52,7 @@ Work through these in order. Stages can be revisited.
 
 ### 1. Scope
 
+- [ ] If the user asks to continue a model or names an existing model folder, do not run `new`: follow "Resuming a review" below.
 - [ ] Parse the request. If it is ambiguous (several candidate flows or services), ask one question.
 - [ ] Choose the C4 level: whole system, container level; a service or component, container level with that component expanded; a flow, the elements on its path with the flow in `focus`; a function, component level around that function.
 - [ ] Choose the environment (rule 9).
@@ -80,19 +81,24 @@ Build `model.yaml` in passes and report as you go. The page reloads on every wri
 - [ ] Progress messages are one short sentence the user can read at a glance. Name the thing and where it came from: `"Found public REST API orders-api (infra/api.tf:12)"`, `"Lambda orders-fn runs inside the VPC (deployed config matches IaC)"`. They follow rule 8: no secrets, values or tokens. `progress` refuses text that looks like a secret.
 - [ ] Warnings: investigate each. `unverifiable` means the repo is not cloned locally and is acceptable, but if `validate` reports many of them, set `path` on each repo in `scope.repos` (or in `threatify.local.yaml`) so they get verified.
 - [ ] **Finish the draft:** `threatify progress <folder> "Draft complete: <n> elements, <n> flows, <n> boundaries" --done`. It validates first and refuses while the model has errors. Only then does review start and will `await-review` wait (it exits `1` while the draft is open).
-- [ ] Ask for feedback in the terminal in one or two lines, starting with the workspace link: the draft is ready at `<url>`, review the diagram on the Model tab, start a thread on anything wrong or missing (each message goes to you as soon as it is posted), then use the stage button to move on to Threats when the model looks right.
+- [ ] Ask for feedback in the terminal in one or two lines, starting with the workspace link: the draft is ready at `<url>`, review the diagram on the Model tab, start a thread on anything wrong or missing (each message goes to you as soon as it is posted) or tell you here, then use the stage button to move on to Threats when the model looks right.
 
 ### 4. The review loop
 
-Once review starts, `progress` is closed. The user talks to you in threads on the page (one per element, flow, boundary, threat, mitigation or canvas pin, plus one per stage), and everything they send queues up for you. Change the model only through `reply --changes` (rule 4).
+Once review starts, `progress` is closed. The user talks to you in threads on the page (one per element, flow, boundary, threat, mitigation or canvas pin, plus one per stage), where everything they send queues up for you, and in the terminal. Change the model only through `reply --changes` (rule 4).
 
 Repeat until the review is done:
 
-- [ ] Run `threatify await-review <folder> --timeout 540` with a Bash tool timeout above 540 seconds (for example `timeout: 590000`), or run it in the background if your harness supports background commands that notify on exit, and wait for the notification. See "Reading await-review" below.
-- [ ] Answer **every** item it returned with `threatify reply`, then await again. Answer thread items before stage items. A thread reply answers the pending items it received from `await-review`; anything posted since stays pending. Items you do not answer come back on the next plain `await-review` (`--new` skips items already picked up, stale changes included once you have picked them up).
+- [ ] **Wait in the background.** If your harness can run a command in the background and notify you when it exits (Claude Code: Bash with `run_in_background: true`), run `threatify await-review <folder> --timeout 540` that way, so the terminal stays free for the user while you wait. Only if it cannot, run it in the foreground with a tool timeout above 540 seconds (`timeout: 590000`). Keep one running at a time: when it exits, handle its output (a timeout included, see "Reading await-review"), then start the next.
+- [ ] Answer **every** item it returned with `threatify reply`, then await again. Answer thread items before stage items. A thread reply answers the pending items it received from `await-review`; anything posted since stays pending. Items you do not answer come back on the next plain `await-review` (`--new` skips items already picked up, stale changes included).
 - [ ] Write the reply as a short markdown file and run `threatify reply <folder> th-N --file reply.md` (use `--file -` for stdin). Add `--changes changes.yaml` when the model should change (format in `references/schema.md`, "Replies and changes"). `reply` refuses a reply whose changes do not validate, prints the errors and exits `1`: fix them and send again. Warnings (for example an unverifiable file reference) are printed to stderr and the reply is still posted. Each change item must apply on its own against the current model: the user decides items one at a time, in any order, so put dependent ops (an add and the update that references it) in the same item, never in separate items.
-- [ ] To propose a change the user asked for in the terminal, or to raise something about an item, reply on the item's thread: `threatify reply <folder> element:orders-fn --file reply.md [--changes changes.yaml]` (`stage` when it is about adding something; the item must already exist). The page lists it under "awaiting you".
 - [ ] Tell the user in one line that the reply is on the page, with the workspace link, then await again.
+
+**A terminal message during review.** Answer it in the terminal. If it implies a model change, do not edit the model: propose the change on the item's thread with `threatify reply <folder> element:orders-fn --file reply.md --changes changes.yaml` (any `type:id` form; `stage` to add something new, since an item has no thread until it exists). A pushback goes there the same way, so the user can override it. Then tell the user in the terminal, with the workspace link, that the change waits for their decision on the page.
+
+**Raising something yourself.** A question or finding about an item in the model (for example one you hit during a sweep) goes on that item's thread, with the same `type:id` form. A question about something not in the model yet goes in the terminal or on `stage`.
+
+**Only the user resolves threads.** After your reply the page lists the thread under "awaiting you" until the user replies or resolves it (a threat thread resolves when the threat is triaged). There is no command for you to resolve one.
 
 ### 5. Model stage (stage: model)
 
@@ -104,8 +110,8 @@ You enter this stage when `await-review` returns a stage item with `toStage: "th
 
 - [ ] Read `references/checklists/core.md`, plus the checklist for each provider in the model (`aws.md`, `azure.md`, `gcp.md`).
 - [ ] Sweep the model as `core.md` describes: STRIDE per element kind, extra care at boundary-crossing flows and auth checkpoints, and the cross-cutting themes. Add the provider checklist items that apply.
-- [ ] For each candidate, apply rules 6 and 7: look for existing controls first, then write a specific, evidenced threat. Status `mitigated` if controls cover it, otherwise `open`. Use `T1`, `T2`, ... ids that do not clash with existing ones or with proposals still undecided.
-- [ ] If the user revisits the stage (forward again after Return), add only what is missing. Do not re-sweep.
+- [ ] For each candidate, apply rules 6 and 7: look for existing controls first, then write a specific, evidenced threat. Status `mitigated` if controls cover it, otherwise `open`. Use `T1`, `T2`, ... ids that do not clash with existing ones or with proposals still undecided (`reply` warns `id-pending` on the latter).
+- [ ] If the user comes back to this stage after a Return, add only what is missing (see "Returning to an earlier stage").
 
 The user sets a status on each threat on the page (`mitigate`, `accepted`, `not-applicable`, or leaves `open`) with a rationale for accepted and not-applicable. The server applies that to `model.yaml` itself. Do not re-apply it and do not write ops for it. Respond to messages in a threat's thread as in "Responding to messages".
 
@@ -115,17 +121,26 @@ You enter this stage on a stage item with `toStage: "mitigations"`. Answer it in
 
 - [ ] For every threat with status `mitigate`, propose a mitigation (`M1`, `M2`, ...): `threats` (the ids), `targets`, a `description`, a concrete `change` sketch naming the files and IaC or code to change, and `priority`. Each mitigation should map cleanly onto a ticket. Mitigations have no `evidence` field.
 - [ ] A `mitigate` threat with no mitigation gives an `unmitigated` warning: resolve it.
-- [ ] **Triage items.** In this stage, when the user changes a threat's status to or from `mitigate`, a `triage` item arrives in that threat's thread. Add the mitigation (an `add` change) for a threat now marked `mitigate`, remove the mitigation (a `remove` change, plus updates to anything that referenced it) for one no longer marked, or reply briefly if nothing needs to change.
+- [ ] **Triage items.** In this stage, when the user changes a threat's status to or from `mitigate`, a `triage` item arrives in that threat's thread. Add the mitigation (an `add` change) for a threat now marked `mitigate`, remove the mitigation (a `remove` change, plus updates to anything that referenced it) for one no longer marked, or reply briefly if nothing needs to change. A triage item can arrive while your stage sweep is still posting mitigations: before you add one, check the model and your undecided proposals for a mitigation that already covers that threat. `id-pending` only catches a repeated id, not the same mitigation under another id. If one is already proposed, say so in the reply and name it.
 
 ### 8. Finish (stage: done)
 
-You get a stage item with `toStage: "done"`.
+You get a stage item with `toStage: "done"`. The review is over: the page is read-only, and changes still undecided (the page warned the user before Finish) are never applied.
 
 - [ ] Reply to the event with a short final message and no changes: `threatify reply <folder> e-N --file final.md --final`. This is required: it releases the page from the waiting state. Do it before `render`.
-- [ ] Run `threatify validate <folder>`. The user can no longer decide changes at this point, so fix any errors yourself now (or, if one needs a decision, tell the user in your final reply what to change). `render` refuses to run while the model has errors.
+- [ ] Run `threatify validate <folder>`. The user can no longer decide changes, so fix any errors in `model.yaml` yourself now (rule 4), or, if one needs a decision, ask in the terminal. `render` refuses to run while the model has errors.
 - [ ] Run `threatify render <folder>`. It writes `README.md` and `diagram.svg`.
 - [ ] Run `threatify stop <folder>`.
-- [ ] Summarise in the terminal: the folder path, counts by status (`open`, `mitigated`, `mitigate`, `accepted`, `not-applicable`), the number of mitigations, and the top open items (high impact first). Mention that ticketing is up to the user: each mitigation in `model.yaml` and the README is self-contained, so offer to file them through whatever tracker is connected.
+- [ ] Summarise in the terminal: the folder path, counts by status (`open`, `mitigated`, `mitigate`, `accepted`, `not-applicable`), the number of mitigations, and the top open items (high impact first). List the proposals that were never decided (changes in `review/threads.json` with no `decision` and no `stale`) as follow-ups the user can pick up. Mention that ticketing is up to the user: each mitigation in `model.yaml` and the README is self-contained, so offer to file them through whatever tracker is connected.
+
+### Resuming a review
+
+In a new session, continue an existing model folder instead of running `new`:
+
+- [ ] Use it as `<folder>`. Run `threatify serve <folder>` and post the link it prints (step 2). A restarted server has a new key, so never reuse a link from an earlier session.
+- [ ] Re-read `model.yaml`.
+- [ ] Run plain `threatify await-review <folder>` as in step 4, not `--new`: items the previous session picked up and never answered must reach you again. If there is no `review/draft.json`, or `await-review` exits `1` because the draft is still open, continue drafting at step 3 instead.
+- [ ] For a thread whose earlier context you need (`omitted` > 0), run `threatify thread <folder> <th-N>` before answering. Then carry on at the stage `await-review` reports.
 
 ## Reading await-review
 
@@ -149,7 +164,7 @@ Before answering, re-read the current `model.yaml`: the server may have applied 
 
 ## Responding to messages
 
-For each user message, decide:
+For each user message, in a thread or in the terminal, decide:
 
 1. **The message is right or the model was incomplete.** Check the code or cloud if needed. Attach a `change` item with ops and evidence for anything you add. If the user knows something that nothing in code or cloud shows, add `asserted` evidence with their reason.
 2. **The message contradicts the evidence.** Attach a `pushback` item: `message` explaining, `evidence` with the entries that contradict the message (file refs you have read, or a fresh read-only check). Offer the correction the user probably wanted as `ops` only if they override. See rule 5.
@@ -178,7 +193,11 @@ A stage item stays unanswered until you reply to it with `--final`. Do not wait 
 - Post the threats (or mitigations) in several `threatify reply <folder> e-N --file part.md --changes part.yaml` calls as you sweep (for example one per element or checklist area), so they appear on the page while you work. Each call posts in the stage thread.
 - Between those calls run `threatify await-review <folder> --new --timeout 0`. It returns only items you have not picked up yet, or `{"status":"none"}`. Answer what it returns first (thread items before stage items): a quick question waits for one pass, not the whole stage.
 - The last call carries `--final`.
-- A newer stage event supersedes an unanswered one: it is no longer delivered, so answer the latest.
+- A newer stage event supersedes an unanswered one: it is no longer delivered, so stop the old sweep and answer the latest.
+
+### Returning to an earlier stage
+
+"Return to Model" or "Return to Threats" on the page queues a stage event with `toStage: "model"` or `"threats"`. The page shows you as working until you answer it, so reply to it right away with a one-line acknowledgement and `--final`. Then answer the threads the user opens there. Do not re-sweep. When the user moves forward again, you get a new event for the later stage: add only what is missing. Coming back to mitigations, also check every threat's status yourself: triage items arrive only in the mitigations stage, so a status changed meanwhile has no item. Add mitigations for threats now `mitigate`, and remove those whose threats no longer are.
 
 ## Reference files
 

@@ -60,6 +60,35 @@ test('SKILL.md documents reply and not proposal.yaml', async () => {
   expect(text).not.toContain('round-NN')
 })
 
+test('every CLI command is documented in SKILL.md and README.md', async () => {
+  const dir = path.join(REPO, 'src/cli/commands')
+  const names: string[] = []
+  for (const f of await fs.readdir(dir)) {
+    const m = /\.command\('([a-z-]+)/.exec(await fs.readFile(path.join(dir, f), 'utf8'))
+    if (m) names.push(m[1]!)
+  }
+  expect(names.length).toBeGreaterThan(5)
+  const skill = await read('SKILL.md')
+  const readme = await fs.readFile(path.join(REPO, 'README.md'), 'utf8')
+  for (const n of names) {
+    expect(skill, `SKILL.md: threatify ${n}`).toContain(`| \`threatify ${n}`)
+    expect(readme, `README.md: threatify ${n}`).toContain(`| \`threatify ${n}`)
+  }
+})
+
+test('SKILL.md documents every pending item type await-review emits', async () => {
+  const file = await fs.readFile(path.join(REPO, 'src/review/threads.ts'), 'utf8')
+  const src = file.slice(file.indexOf('export type PendingThread'), file.indexOf('export type PendingStage'))
+  const types = [...new Set([...src.matchAll(/\{ type: '([a-z]+)';/g)].map(m => m[1]!))]
+  expect(types).toEqual(expect.arrayContaining(['message', 'stale', 'triage', 'rejected']))
+  const skill = await read('SKILL.md')
+  const schema = await read('references/schema.md')
+  for (const t of types) {
+    expect(skill, `SKILL.md: ${t}`).toContain(`- \`${t}\`:`)
+    expect(schema, `schema.md: ${t}`).toContain(`"type": "${t}"`)
+  }
+})
+
 test('schema.md change example parses with ChangeItemSchema', async () => {
   const md = await read('references/schema.md')
   const start = md.indexOf('\n## Replies and changes\n')

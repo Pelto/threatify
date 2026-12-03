@@ -25,7 +25,7 @@ From GitHub:
 /plugin install threatify@threatify
 ```
 
-The first run of the CLI builds the package (`npm ci` and `npm run build`, progress on stderr), so the first call can take a minute.
+The first run of the CLI builds the package (`npm ci` and `npm run build`, progress on stderr), so the first call can take a few minutes.
 
 Then ask: "threat model the orders API", "what could go wrong security-wise in this design?". The `threat-model` skill drives the whole workflow.
 
@@ -34,10 +34,12 @@ Then ask: "threat model the orders API", "what could go wrong security-wise in t
 1. **Scope:** parse the request, pick the C4 level and environment, create the model folder.
 2. **Open the workspace:** a local page on `127.0.0.1` with a per-session key, opened before the investigation starts.
 3. **Discover and draft, live:** the agent reads IaC and code, verifies against the cloud read-only, and builds `model.yaml` in passes. The diagram grows on the page as it goes, next to a feed of short findings. When the draft is complete the agent asks for your feedback.
-4. **Model review:** open a thread on any element, flow, boundary or the canvas, or ask Explain. The agent answers in the thread, and attaches changes you accept or reject inline.
+4. **Model review:** open a thread on any element, flow, boundary or the canvas, or ask Explain. The agent answers in the thread, and attaches changes you accept or reject inline (reject with a reason and the agent revises). You can also talk to the agent in the terminal at the same time: it answers there and puts any model change on the item's thread for you to decide. Threads the agent answered are listed as "awaiting you"; you resolve them when you are done.
 5. **Threats and triage:** the agent proposes threats as changes in the stage thread, you set `mitigate`, `accepted` or `not-applicable`.
 6. **Mitigations:** the agent proposes a concrete change for each threat you want fixed.
-7. **Finish:** `README.md` and `diagram.svg` are generated.
+7. **Finish:** after you confirm (the page warns about undecided changes and open threads), `README.md` and `diagram.svg` are generated.
+
+Until you finish, you can return to an earlier stage; when you move on again, the agent adds only what is missing. To continue a review in a new session, ask the agent to continue the model and name its folder.
 
 ## CLI
 
@@ -50,8 +52,9 @@ The skill calls `bin/threatify`, which builds on first run. You can use it direc
 | `threatify validate <folder>` | schema, references, evidence (files and lines at the snapshot commit) and cross-references. Exit 1 on errors |
 | `threatify serve <folder>` | start the review server, prints `{"url","port","pid"}` as JSON |
 | `threatify progress <folder> "<finding>" [--ids a,b] [--done]` | log a drafting finding to the page's feed (`--ids` highlights those items). `--done` validates the model and opens it for review |
-| `threatify await-review <folder> [--timeout s] [--new]` | block until the user has something for the agent (thread messages, stage changes, triage, stale changes). `--new` skips items already picked up. Exit 2 on timeout (default 540 s) |
-| `threatify reply <folder> <th-N\|e-N> --file <md\|-> [--changes <yaml>] [--final]` | the agent answers a thread or stage event with markdown, optionally attaching changes you decide on the page. Refuses invalid changes and anything that looks like a secret |
+| `threatify await-review <folder> [--timeout s] [--new]` | block until the user has something for the agent (thread messages, stage changes, triage, rejected and stale changes). `--new` skips items already picked up. Exit 2 on timeout (default 540 s) |
+| `threatify thread <folder> <th-N>` | print a whole thread as JSON |
+| `threatify reply <folder> <th-N\|e-N\|type:id\|stage> --file <md\|-> [--changes <yaml>] [--final]` | the agent answers a thread, a stage event, or an item's (`element:orders-fn`) or stage's thread, opening it if needed, with markdown, optionally attaching changes you decide on the page. `--final` (only with `e-N`) answers the stage event. Refuses invalid changes and anything that looks like a secret |
 | `threatify render <folder>` | write `README.md` and `diagram.svg` from the model. Refuses if the model has errors |
 | `threatify stop <folder>` | stop the server |
 
@@ -87,7 +90,7 @@ security/threat-models/2026-11-29-orders-api/
   attachments/       screenshots and other files cited as evidence
 ```
 
-The folder is a snapshot of what existed at the recorded commits. It is not kept in sync with the code. After the first draft, `model.yaml` changes only through changes you accept in a thread (or triage).
+The folder is a snapshot of what existed at the recorded commits. It is not kept in sync with the code. After the first draft, `model.yaml` changes only through changes you accept in a thread (or triage), until you finish; then the agent fixes any validation errors directly before rendering.
 
 ## Development
 

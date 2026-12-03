@@ -204,9 +204,9 @@ Every boundary, element, flow, principal, threat and existing control needs at l
 
 ## Replies and changes
 
-After the first draft, change the model only by attaching change items to a reply: `threatify reply <folder> <th-N|e-N> --file reply.md --changes changes.yaml`. `--changes` is a YAML list of change items. `reply` validates every item's ops against the current model and refuses the whole reply on any error. The user accepts or rejects each change on the page and the server applies accepted ones. The server assigns change ids (`ch-N`), so items carry no `id`.
+From the end of the first draft until the review is done, change the model only by attaching change items to a reply: `threatify reply <folder> <id> --file reply.md --changes changes.yaml`. `--changes` is a YAML list of change items. `reply` validates every item's ops against the current model and refuses the whole reply on any error. The user accepts or rejects each change on the page and the server applies accepted ones. The server assigns change ids (`ch-N`), so items carry no `id`.
 
-`<id>` is one of: `th-N` (an existing thread), `e-N` (a stage event; the only form that accepts `--final`), `element:<id>`, `flow:<id>`, `boundary:<id>`, `threat:<id>` or `mitigation:<id>` (that item's thread, created if the user has not posted there; the item must exist in the model), `stage` (the current stage's thread) or `stage:<model|threats|mitigations>` (not a stage the review has not reached). To propose *adding* an item, reply on `stage`: its own thread does not exist yet. Canvas targets are not accepted. The output is `{"thread","message"}`, so you learn the `th-N`.
+`<id>` is one of: `th-N` (an existing thread), `e-N` (a stage event; the only form that accepts `--final`), `element:<id>`, `flow:<id>`, `boundary:<id>`, `threat:<id>` or `mitigation:<id>` (that item's thread, created if the user has not posted there; the item must exist in the model), `stage` (the current stage's thread) or `stage:<model|threats|mitigations>` (not a stage the review has not reached). A reply to a target posts in its thread and answers that thread's pending items exactly as a reply to its `th-N` does. To propose *adding* an item, reply on `stage`: its own thread does not exist yet. Canvas threads are answered only by `th-N`. The output is `{"thread","message"}`, so you learn the `th-N`.
 
 ```yaml
 - kind: change
@@ -254,13 +254,13 @@ Rules:
 - Ids are immutable: `update` cannot change `id`.
 - `scope` supports `update` only.
 - A reply is markdown, at most 20,000 characters, and is refused if it looks like it contains a secret. So is a change item whose `reason` or pushback `message` does, or whose evidence `output` does (`possible-secret`); other warnings are printed to stderr and the reply is still posted.
-- To answer a stage event (`e-N`), reply to it: the reply posts in that stage's thread and the event stays open until a reply with `--final`. Replying to a thread (`th-N`) answers the pending items it received from `await-review`; anything posted since stays pending.
+- To answer a stage event (`e-N`), reply to it: the reply posts in that stage's thread and the event stays open until a reply with `--final`. It answers only the event: a message the user posts in the stage thread is a separate pending item, answered by a reply to the thread. Replying to a thread (`th-N` or a target) answers the pending items it received from `await-review`; anything posted since stays pending.
 - Stage items to add (threats, mitigations) are `add` ops, one change item per entity.
 - Pick ids that do not clash with existing ones or with proposals still undecided. `reply` warns `id-pending` when an `add` repeats an id that an undecided change already adds.
 
 ### Decisions
 
-The user decides each change on the page. An accepted change applies its ops. A rejected change applies nothing. A pushback is never applied unless overridden: an override applies the pushback's `ops` and appends an `asserted` evidence entry carrying the user's reason to each added or updated entity (mitigations have no `evidence` field, so an override that touches one adds none). The decision shows up in the thread's `history` the next time you receive that thread. A rejected change means the user disagreed: do not re-send it unchanged. A rejection with a reason arrives as a `rejected` pending item (with `change` and `reason`): answer it with a revised change or a short reply. A rejection without a reason only shows in history. An overridden pushback means the user asserted it: accept the new state.
+The user decides each change on the page. An accepted change applies its ops. A rejected change applies nothing. A pushback is never applied unless overridden: an override applies the pushback's `ops` and appends an `asserted` evidence entry carrying the user's reason to each added or updated entity (mitigations have no `evidence` field, so an override that touches one adds none). The decision shows up in the thread's `history` the next time you receive that thread. A rejected change means the user disagreed: do not re-send it unchanged. A rejection with a reason arrives as a `rejected` pending item (with `change` and `reason`): answer it with a revised change or a short reply. A rejection without a reason only shows in history. An overridden pushback means the user asserted it: accept the new state. Once the review is done (stage `done`) nothing can be decided any more: a change still undecided then (no `decision`, no `stale`) stays unapplied in `review/threads.json`.
 
 If a decision no longer applies (an earlier accept changed the model), the server refuses it, marks the change stale and delivers it as a `stale` item. Answer it with a replacement change or an explanation.
 
@@ -276,7 +276,7 @@ If a decision no longer applies (an earlier accept changed the model), the serve
     {
       "thread": "th-3",
       "target": { "type": "threat", "id": "T3" },
-      "history": [ { "id": "m-5", "author": "user", "at": "2026-11-29T12:00:00.000Z", "text": "Is this reachable from the internet?", "explain": false } ],
+      "history": [ { "id": "m-5", "author": "user", "at": "2026-11-29T12:00:00.000Z", "text": "Is this reachable from the internet?" } ],
       "pending": [
         { "type": "message", "id": "m-7", "text": "How would this attack materialize?", "explain": true },
         { "type": "stale", "change": "ch-4", "error": "element orders-fn does not exist", "kind": "change", "reason": "Move the function into the VPC", "ops": [] },
@@ -290,7 +290,7 @@ If a decision no longer applies (an earlier accept changed the model), the serve
 ```
 
 - `stage`: `model`, `threats`, `mitigations` or `done`.
-- `threads[]`: `thread` (reply to it), `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas`, or `stage` with a `stage` name; a `canvas` target has `x`/`y`, diagram coordinates that mean little on their own, and optionally `anchor` `{type, id, dx, dy}`, the element, flow or boundary the pin belongs to, and `near` `{boundary?, elements, flows}`, the innermost boundary around the pin and up to 3 nearest element and flow ids, nearest first), `history` (the last 8 messages of the thread that are not themselves pending, oldest first; `omitted: n` on the thread when older ones were dropped; `author` is `user`, `agent` or `event`; agent messages carry their `changes` in compact form: `id`, `kind`, `reason`, `ops` as `{op, entity, id}` without `value`/`set`, `message` for a pushback, any `decision` and `stale.error`; no `evidence`), and `pending`.
+- `threads[]`: `thread` (reply to it), `target` (`type` is `element`, `flow`, `boundary`, `threat`, `mitigation`, `canvas`, or `stage` with a `stage` name; a `canvas` target has `x`/`y`, diagram coordinates that mean little on their own, and optionally `anchor` `{type, id, dx, dy}`, the element, flow or boundary the pin belongs to, and `near` `{boundary?, elements, flows}`, the innermost boundary around the pin and up to 3 nearest element and flow ids, nearest first), `history` (the last 8 messages of the thread that are not themselves pending, oldest first; `omitted: n` on the thread when older ones were dropped; `author` is `user`, `agent` or `event`, `explain: true` only on an Explain question; agent messages carry their `changes` in compact form: `id`, `kind`, `reason`, `ops` as `{op, entity, id}` without `value`/`set`, `message` for a pushback, any `decision` and `stale.error`; no `evidence`), and `pending`.
 - `pending[]` items: `message` (`id`, `text`, `explain`), `stale` (`change`, `error`, `kind`, `reason`, `ops`, and `message` for a pushback), `triage` (`id`, `text`; mitigations stage only), `rejected` (`id`, `change`, `reason`).
 - `threatify thread <folder> <th-N>` prints the whole thread as stored (`{thread, target, resolved, messages}`, full change ops and evidence); exit `1` if it does not exist.
 - `stages[]`: `event` (reply to it, finishing with `--final`) and `toStage`.
