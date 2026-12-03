@@ -206,6 +206,8 @@ Every boundary, element, flow, principal, threat and existing control needs at l
 
 After the first draft, change the model only by attaching change items to a reply: `threatify reply <folder> <th-N|e-N> --file reply.md --changes changes.yaml`. `--changes` is a YAML list of change items. `reply` validates every item's ops against the current model and refuses the whole reply on any error. The user accepts or rejects each change on the page and the server applies accepted ones. The server assigns change ids (`ch-N`), so items carry no `id`.
 
+`<id>` is one of: `th-N` (an existing thread), `e-N` (a stage event; the only form that accepts `--final`), `element:<id>`, `flow:<id>`, `boundary:<id>`, `threat:<id>` or `mitigation:<id>` (that item's thread, created if the user has not posted there; the item must exist in the model), `stage` (the current stage's thread) or `stage:<model|threats|mitigations>` (not a stage the review has not reached). To propose *adding* an item, reply on `stage`: its own thread does not exist yet. Canvas targets are not accepted. The output is `{"thread","message"}`, so you learn the `th-N`.
+
 ```yaml
 - kind: change
   reason: Orders function is in the VPC per infra/network.ts:40

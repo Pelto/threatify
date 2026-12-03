@@ -642,3 +642,80 @@ test('reply does not warn about a decided or stale earlier proposal', async () =
   const r = await reply(dir, 'th-1', { text: 'b', changes: [addThreat('T9'), addThreat('T8')] })
   expect(r).toEqual({ thread: 'th-1', message: 'm-4' })
 })
+
+const replyOk = async (...a: Parameters<typeof reply>) => {
+  const r = await reply(...a)
+  if ('ok' in r) throw new Error('reply refused')
+  return r
+}
+
+test('reply on a target finds or creates the item thread', async () => {
+  const created = await replyOk(dir, 'element:orders-fn', { text: 'raising' })
+  expect(created).toEqual({ thread: 'th-1', message: 'm-1' })
+  expect((await readThreads(dir)).threads[0]!.target).toEqual(el)
+  const found = await replyOk(dir, 'element:orders-fn', { text: 'again' })
+  expect(found).toEqual({ thread: 'th-1', message: 'm-2' })
+  expect((await readThreads(dir)).threads).toHaveLength(1)
+  await postMessage(dir, { type: 'flow', id: (await loadFirst('flows')) }, { text: 'q' })
+  expect((await replyOk(dir, 'th-2', { text: 'x' })).thread).toBe('th-2')
+})
+
+const loadFirst = async (k: 'flows' | 'boundaries' | 'threats' | 'mitigations') => {
+  const r = await loadModel(dir)
+  if (!r.ok) throw new Error('fixture')
+  return r.model[k][0]!.id
+}
+
+test('reply accepts every item type as a target', async () => {
+  for (const [type, k] of [['flow', 'flows'], ['boundary', 'boundaries'], ['threat', 'threats'], ['mitigation', 'mitigations']] as const) {
+    const id = await loadFirst(k)
+    await reply(dir, `${type}:${id}`, { text: 'hi' })
+    expect((await readThreads(dir)).threads.some(t => t.target.type === type && 'id' in t.target && t.target.id === id)).toBe(true)
+  }
+})
+
+test('target reply marks only picked-up items answered', async () => {
+  await postMessage(dir, el, { text: 'q1' })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  await postMessage(dir, el, { text: 'q2' })
+  await reply(dir, 'element:orders-fn', { text: 'a' })
+  const ms = (await readThreads(dir)).threads[0]!.messages
+  expect(ms[0]!.answeredBy).toBe('m-3')
+  expect(ms[1]!.answeredBy).toBeUndefined()
+})
+
+test('reply on a missing item says to reply on stage to add it, and writes nothing', async () => {
+  await expect(reply(dir, 'element:nope', { text: 'x' })).rejects.toThrow(
+    'element "nope" does not exist in the model; to propose adding it, reply on stage',
+  )
+  await expect(reply(dir, 'element:nope', { text: 'x' })).rejects.toBeInstanceOf(NotFoundError)
+  expect((await readThreads(dir)).threads).toEqual([])
+})
+
+test('stage targets: current stage, named past stage, not future or done', async () => {
+  await postStageEvent(dir, 'threats')
+  expect((await replyOk(dir, 'stage', { text: 'a' })).thread).toBe('th-1')
+  expect((await replyOk(dir, 'stage:threats', { text: 'b' })).thread).toBe('th-1')
+  expect((await replyOk(dir, 'stage:model', { text: 'c' })).thread).toBe('th-2')
+  await expect(reply(dir, 'stage:mitigations', { text: 'x' })).rejects.toThrow(/not reached/)
+  await expect(reply(dir, 'stage:done', { text: 'x' })).rejects.toBeInstanceOf(ConflictError)
+  await postStageEvent(dir, 'done')
+  await expect(reply(dir, 'stage', { text: 'x' })).rejects.toBeInstanceOf(ConflictError)
+})
+
+test('reply refuses unknown target forms, canvas targets and --final outside e-N', async () => {
+  await expect(reply(dir, 'canvas:1', { text: 'x' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(reply(dir, 'bogus', { text: 'x' })).rejects.toBeInstanceOf(ConflictError)
+  await expect(reply(dir, 'element:', { text: 'x' })).rejects.toBeInstanceOf(ConflictError)
+  await postMessage(dir, el, { text: 'q' })
+  await expect(reply(dir, 'th-1', { text: 'x', final: true })).rejects.toThrow(/only valid/)
+  await expect(reply(dir, 'element:orders-fn', { text: 'x', final: true })).rejects.toThrow(/only valid/)
+  expect((await readThreads(dir)).threads[0]!.messages).toHaveLength(1)
+})
+
+test('target reply validates text and changes like a thread reply', async () => {
+  const r = await reply(dir, 'element:orders-fn', { text: 'ok', changes: [move] })
+  expect('ok' in r).toBe(false)
+  expect((await readThreads(dir)).threads[0]!.messages[0]!.changes).toHaveLength(1)
+  expect(await reply(dir, 'element:orders-fn', { text: '  ' })).toMatchObject({ ok: false })
+})

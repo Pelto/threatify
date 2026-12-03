@@ -25,7 +25,7 @@ Call it as `<skill dir>/../../bin/threatify`, where `<skill dir>` is the "Base d
 | `threatify progress <folder> "<summary>" --done` | end the draft: validates the model (refuses on errors) and opens it for review |
 | `threatify await-review <folder> [--timeout 540] [--new]` | block until the user has something for you (messages, stage changes, triage, stale changes), prints one JSON line. `--new` skips items you already picked up |
 | `threatify thread <folder> <th-N>` | print a whole thread, full change ops included |
-| `threatify reply <folder> <th-N\|e-N> --file <md\|-> [--changes <yaml>] [--final]` | answer a thread or a stage event with markdown, optionally attaching changes to the model. `--final` on `e-N` marks the stage event answered |
+| `threatify reply <folder> <th-N\|e-N\|type:id\|stage> --file <md\|-> [--changes <yaml>] [--final]` | answer a thread, a stage event, or an item (`element:<id>`, `flow:`, `boundary:`, `threat:`, `mitigation:`) or `stage` (finds or opens its thread) with markdown, optionally attaching changes to the model. `--final` on `e-N` marks the stage event answered |
 | `threatify render <folder>` | write `README.md` and `diagram.svg`. Refuses if the model has errors |
 | `threatify stop <folder>` | stop the workspace server |
 
@@ -91,6 +91,7 @@ Repeat until the review is done:
 - [ ] Run `threatify await-review <folder> --timeout 540` with a Bash tool timeout above 540 seconds (for example `timeout: 590000`), or run it in the background if your harness supports background commands that notify on exit, and wait for the notification. See "Reading await-review" below.
 - [ ] Answer **every** item it returned with `threatify reply`, then await again. Answer thread items before stage items. A thread reply answers the pending items it received from `await-review`; anything posted since stays pending. Items you do not answer come back on the next plain `await-review` (`--new` skips items already picked up, stale changes included once you have picked them up).
 - [ ] Write the reply as a short markdown file and run `threatify reply <folder> th-N --file reply.md` (use `--file -` for stdin). Add `--changes changes.yaml` when the model should change (format in `references/schema.md`, "Replies and changes"). `reply` refuses a reply whose changes do not validate, prints the errors and exits `1`: fix them and send again. Warnings (for example an unverifiable file reference) are printed to stderr and the reply is still posted. Each change item must apply on its own against the current model: the user decides items one at a time, in any order, so put dependent ops (an add and the update that references it) in the same item, never in separate items.
+- [ ] To propose a change the user asked for in the terminal, or to raise something about an item, reply on the item's thread: `threatify reply <folder> element:orders-fn --file reply.md [--changes changes.yaml]` (`stage` when it is about adding something; the item must already exist). The page lists it under "awaiting you".
 - [ ] Tell the user in one line that the reply is on the page, with the workspace link, then await again.
 
 ### 5. Model stage (stage: model)

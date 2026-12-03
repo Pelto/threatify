@@ -15,7 +15,7 @@ async function readStdin(): Promise<string> {
 export function register(program: Command): void {
   program
     .command('reply <folder> <id>')
-    .description('answer a thread (th-N) or stage event (e-N) with markdown, optionally proposing changes (prints JSON)')
+    .description('answer a thread (th-N), a stage event (e-N) or an item/stage (element:<id>, flow:<id>, boundary:<id>, threat:<id>, mitigation:<id>, stage[:<name>]; opens its thread if needed) with markdown, optionally proposing changes (prints JSON)')
     .requiredOption('--file <path>', 'markdown reply text; "-" reads stdin')
     .option('--changes <file>', 'YAML list of change items to propose')
     .option('--final', 'with e-N: this reply answers the stage event')

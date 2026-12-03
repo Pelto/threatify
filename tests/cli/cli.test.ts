@@ -239,3 +239,17 @@ test('progress logs findings, refuses secrets and a broken model on --done, and 
   expect(draft.entries[0].ids).toEqual(['api', 'orders-fn'])
   expect((await run(dir, 'await-review', m, '--timeout', '1')).code).toBe(2)
 }, 60000)
+
+test('reply opens an item thread from a target', async () => {
+  const f = await modelFolder()
+  const md = path.join(dir, 'r2.md')
+  await fs.writeFile(md, 'Raising this.')
+  const a = await run(dir, 'reply', f, 'element:orders-fn', '--file', md)
+  expect(a.code).toBe(0)
+  expect(JSON.parse(a.stdout)).toEqual({ thread: 'th-1', message: 'm-1' })
+  expect((await readThreads(f)).threads[0]!.target).toEqual({ type: 'element', id: 'orders-fn' })
+  const b = await run(dir, 'reply', f, 'element:nope', '--file', md)
+  expect(b.code).toBe(1)
+  expect(b.stderr).toContain('reply on stage')
+  expect((await run(dir, 'reply', f, 'th-1', '--file', md, '--final')).code).toBe(1)
+}, 60000)

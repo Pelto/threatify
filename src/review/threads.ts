@@ -438,7 +438,29 @@ function pendingIdClashes(f: ThreadsFile, changes: ChangeItem[]): Issue[] {
   return out
 }
 
-/** The agent answers a thread (`th-N`) or a stage event (`e-N`), optionally proposing changes. Nothing is written on invalid input. */
+const STAGE_ORDER: Stage[] = ['model', 'threats', 'mitigations', 'done']
+const REPLY_ITEM_TYPES = ['element', 'flow', 'boundary', 'threat', 'mitigation'] as const
+
+/** `type:id`, `stage` (current stage) or `stage:<name>` (not beyond the current stage). */
+function parseReplyTarget(to: string, current: Stage): { type: (typeof REPLY_ITEM_TYPES)[number]; id: string } | { type: 'stage'; stage: Stage } {
+  const [kind, ...rest] = to.split(':')
+  const id = rest.join(':')
+  if (kind === 'stage') {
+    const stage = id === '' ? current : (id as Stage)
+    if (!['model', 'threats', 'mitigations'].includes(stage)) {
+      throw new ConflictError(id === '' ? 'the review is done; there is no stage thread to reply on' : `"${id}" is not a stage you can reply on (model, threats or mitigations)`)
+    }
+    if (STAGE_ORDER.indexOf(stage) > STAGE_ORDER.indexOf(current)) throw new ConflictError(`the review has not reached the ${stage} stage yet`)
+    return { type: 'stage', stage }
+  }
+  const type = REPLY_ITEM_TYPES.find(t => t === kind)
+  if (!type || !id) {
+    throw new ConflictError(`"${to}" is not a thread id, event id or target (th-N, e-N, ${REPLY_ITEM_TYPES.map(t => `${t}:<id>`).join(', ')}, stage, stage:<name>)`)
+  }
+  return { type, id }
+}
+
+/** The agent answers a thread (`th-N`), a stage event (`e-N`) or a target (`type:id`, `stage`; found or created), optionally proposing changes. Nothing is written on invalid input. */
 export function reply(
   folder: string,
   to: string,
@@ -448,9 +470,35 @@ export function reply(
   return mutate(
     folder,
     async f => {
-      const thread = to.startsWith('e-') ? undefined : f.threads.find(t => t.id === to)
-      const event = to.startsWith('e-') ? f.events.find(e => e.id === to) : undefined
-      if (!thread && !event) throw new NotFoundError(`${to} does not exist`)
+      let thread: Thread | undefined
+      let event: StageEvent | undefined
+      let targetOf: ReturnType<typeof parseReplyTarget> | undefined
+      if (to.startsWith('e-')) {
+        event = f.events.find(e => e.id === to)
+        if (!event) throw new NotFoundError(`${to} does not exist`)
+      } else if (/^th-\d+$/.test(to)) {
+        if (input.final) throw new ConflictError('--final is only valid when replying to a stage event (e-N)')
+        thread = f.threads.find(t => t.id === to)
+        if (!thread) throw new NotFoundError(`${to} does not exist`)
+      } else {
+        if (input.final) throw new ConflictError('--final is only valid when replying to a stage event (e-N)')
+        targetOf = parseReplyTarget(to, currentStage(f))
+        if (targetOf.type !== 'stage') {
+          const loaded = await loadModel(folder)
+          if (!loaded.ok) throw new ConflictError('model.yaml cannot be loaded')
+          const { type, id } = targetOf
+          const items: { id: string }[] = {
+            element: loaded.model.elements,
+            flow: loaded.model.flows,
+            boundary: loaded.model.boundaries,
+            threat: loaded.model.threats,
+            mitigation: loaded.model.mitigations,
+          }[type]
+          if (!items.some(x => x.id === id)) {
+            throw new NotFoundError(`${type} "${id}" does not exist in the model; to propose adding it, reply on stage`)
+          }
+        }
+      }
 
       const issues: Issue[] = []
       const text = input.text.trim()
@@ -478,7 +526,7 @@ export function reply(
       // a possible-secret warning is an error here: nothing the agent writes may carry a secret into the review or model
       if (issues.some(i => i.level === 'error' || i.code === 'possible-secret')) return { ok: false as const, issues }
 
-      const target = thread ? thread : findOrCreateThread(f, { type: 'stage', stage: event!.toStage })
+      const target = thread ?? findOrCreateThread(f, targetOf ?? { type: 'stage', stage: event!.toStage })
       const changeIds = new Set(f.threads.flatMap(t => t.messages.flatMap(m => (m.changes ?? []).map(c => c.id))))
       const stamped: Change[] = changes.map(c => {
         const id = nextId('ch', changeIds)
@@ -492,8 +540,8 @@ export function reply(
         text,
         ...(stamped.length ? { changes: stamped } : {}),
       }
-      if (thread) {
-        for (const m of thread.messages) {
+      if (!event) {
+        for (const m of target.messages) {
           // only what the agent received via await-review; anything posted since stays pending
           if (isAskedOfAgent(m) && m.pickedUpAt) m.answeredBy = message.id
           for (const c of m.changes ?? []) if (c.stale && c.stale.pickedUpAt && !c.stale.answeredBy) c.stale.answeredBy = message.id
