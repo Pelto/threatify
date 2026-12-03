@@ -1,6 +1,17 @@
 {
   "name": "threatify",
   "version": "0.1.0",
+  "description": "AI-assisted, cloud-aware threat modelling with a local review workspace",
+  "license": "MIT",
+  "author": "Johannes Pelto-Piri",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Pelto/threatify.git"
+  },
+  "homepage": "https://github.com/Pelto/threatify#readme",
+  "bugs": {
+    "url": "https://github.com/Pelto/threatify/issues"
+  },
   "private": true,
   "type": "module",
   "engines": {

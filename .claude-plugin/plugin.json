@@ -1,5 +1,10 @@
 {
   "name": "threatify",
   "version": "0.1.0",
-  "description": "AI-assisted, cloud-aware threat modelling with a local review workspace"
+  "description": "AI-assisted, cloud-aware threat modelling with a local review workspace",
+  "author": {
+    "name": "Johannes Pelto-Piri"
+  },
+  "repository": "https://github.com/Pelto/threatify",
+  "license": "MIT"
 }
