@@ -39,7 +39,9 @@ Then ask: "threat model the orders API", "what could go wrong security-wise in t
 6. **Mitigations:** the agent proposes a concrete change for each threat you want fixed.
 7. **Finish:** after you confirm (the page warns about undecided changes and open threads), `README.md` and `diagram.svg` are generated.
 
-Until you finish, you can return to an earlier stage; when you move on again, the agent adds only what is missing. To continue a review in a new session, ask the agent to continue the model and name its folder.
+Until you finish, you can return to an earlier stage; when you move on again, the agent adds only what is missing.
+
+**Page, terminal, or both.** Every decision on the page can also be made by telling the agent in the terminal: "accept ch-4", "reject ch-5, wrong account", "T3 is not applicable, it's internal only", "move on to mitigations", "finish". The agent runs `decide`, `triage`, `resolve` or `stage` for you, the page updates live and marks those decisions as made in the terminal. So you can work entirely on the page, entirely in the terminal with the page as a live diagram, or mix the two. The agent decides only on your instruction, never by itself, and `threatify status` lists everything still waiting, wherever it was posted. To continue a review in a new session, ask the agent to continue the model and name its folder.
 
 ## CLI
 
@@ -55,6 +57,11 @@ The skill calls `bin/threatify`, which builds on first run. You can use it direc
 | `threatify await-review <folder> [--timeout s] [--new]` | block until the user has something for the agent (thread messages, stage changes, triage, rejected and stale changes). `--new` skips items already picked up. Exit 2 on timeout (default 540 s) |
 | `threatify thread <folder> <th-N>` | print a whole thread as JSON |
 | `threatify reply <folder> <th-N\|e-N\|type:id\|stage> --file <md\|-> [--changes <yaml>] [--final]` | the agent answers a thread, a stage event, or an item's (`element:orders-fn`) or stage's thread, opening it if needed, with markdown, optionally attaching changes you decide on the page. `--final` (only with `e-N`) answers the stage event. Refuses invalid changes and anything that looks like a secret |
+| `threatify status <folder>` | what the page shows, as JSON: stage, threats, mitigations, every undecided change, threads waiting for you, and what blocks the next stage |
+| `threatify decide <folder> <ch-N...> --accept\|--reject\|--override [--reason <text>]` | decide proposed changes from the terminal, like the page's buttons |
+| `threatify triage <folder> <T-N> <mitigate\|accepted\|not-applicable> [--rationale <text>]` | triage a threat from the terminal (rationale required for accepted and not-applicable) |
+| `threatify resolve <folder> <th-N...> [--reopen]` | resolve or reopen threads from the terminal |
+| `threatify stage <folder> <model\|threats\|mitigations\|done>` | move one stage on, or back, from the terminal. Refuses with the blockers when the page's button would be disabled |
 | `threatify render <folder>` | write `README.md` and `diagram.svg` from the model. Refuses if the model has errors |
 | `threatify stop <folder>` | stop the server |
 

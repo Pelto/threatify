@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Model } from '@core/model/schema.js'
-import { EXPLAIN_TEXT, isAskedOfAgent, isThreadResolved, threadStatus } from '@core/review/threadModel.js'
+import { EXPLAIN_TEXT, hasUndecided, isAskedOfAgent, isThreadResolved, threadStatus } from '@core/review/threadModel.js'
 import type { Change, Message, StageEvent, Thread as ThreadData, ThreadTarget } from '@core/review/threads.js'
 import { opLine } from '../proposalPreview.js'
 import { Markdown } from '../markdown.js'
@@ -126,7 +126,8 @@ export function Thread({ target, thread, model, readOnly = false, actions, colla
   const messages = thread?.messages ?? []
   const itemTarget = target.type !== 'canvas' && target.type !== 'stage' ? target : undefined
 
-  if (thread && isThreadResolved(thread, model) && collapsible && !expanded) {
+  // a proposed change still waiting for a decision is never hidden behind the collapsed view
+  if (thread && isThreadResolved(thread, model) && collapsible && !expanded && !hasUndecided(thread)) {
     return (
       <div className="thread resolved" data-status={status}>
         <button type="button" className="link" onClick={() => setExpanded(true)}>Resolved · {messages.length} {messages.length === 1 ? 'message' : 'messages'}</button>

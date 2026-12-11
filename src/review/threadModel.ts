@@ -53,3 +53,30 @@ export function threadInModel(model: Model, target: ThreadTarget): boolean {
   if (target.type === 'canvas' || target.type === 'stage') return true
   return (model[ENTITY_COLLECTION[target.type]] as { id: string }[]).some(e => e.id === target.id)
 }
+
+/** A proposed change nobody has decided and that still applies. */
+export const isUndecided = (c: { decision?: unknown; stale?: unknown }): boolean => !c.decision && !c.stale
+
+/** True when the thread holds a proposed change that still waits for a decision. */
+export const hasUndecided = (t: Thread): boolean => t.messages.some(m => (m.changes ?? []).some(isUndecided))
+
+/**
+ * Why the review cannot move from threats to mitigations yet, one line per reason; empty when it can.
+ * The agent must have answered the threats stage event, no threat proposed in the threats stage thread may be
+ * undecided, and no threat may be open. The page and the CLI share this rule.
+ */
+export function threatsBlockers(model: Model, f: { threads: Thread[]; events: StageEvent[] }): string[] {
+  const out: string[] = []
+  const event = f.events.filter(e => e.toStage === 'threats' && !e.superseded).at(-1)
+  if (!event?.answeredBy) out.push('the agent has not finished proposing threats')
+  const stageThread = f.threads.find(t => t.target.type === 'stage' && t.target.stage === 'threats')
+  for (const m of stageThread?.messages ?? []) {
+    for (const c of m.changes ?? []) {
+      if (!isUndecided(c)) continue
+      const ids = c.ops.flatMap(o => (o.op === 'add' && o.entity === 'threat' ? [String((o.value as { id?: unknown } | null)?.id ?? '?')] : []))
+      if (ids.length) out.push(`proposed threat ${ids.join(', ')} (${c.id}) is undecided`)
+    }
+  }
+  for (const t of model.threats) if (t.status === 'open') out.push(`threat ${t.id} is open`)
+  return out
+}
