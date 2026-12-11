@@ -7,6 +7,8 @@ description: Use when the user asks to threat model something (a flow, component
 
 You produce a snapshot threat model of what exists now, as a folder of plain files in the user's repo. You draft it from code, IaC and read-only cloud queries. The user watches the draft take shape on a local web page while you investigate, then reviews it there. You and the user refine it together through the CLI's file protocol, then you render a Markdown document.
 
+**The page comes first.** Your first message to the user opens with the page's link ("I've opened the page here: <url>"), before you ask anything or read any code: set up and serve the folder (steps 1 and 2), then post it. Write it as reply text, never only in your thinking, which the user does not see.
+
 ## The CLI
 
 Call it as `<skill dir>/../../bin/threatify`, where `<skill dir>` is the "Base directory for this skill" path you were given when this skill loaded. Resolve it to an absolute path once and reuse it. Below, `threatify` means that path.
@@ -41,10 +43,10 @@ Read these before you start. They are what separates a useful model from noise.
 6. **Check existing controls first.** Before you raise a threat, look for controls that already cover it (config, IAM conditions, WAF, validation in code, network placement). If they cover it, record the threat with status `mitigated`, list them in `existingControls` with evidence, and move on. Do not leave covered threats open.
 7. **No generic STRIDE filler.** No "an attacker could spoof X" per arrow. Each threat names a concrete element, flow or boundary, describes the attack in terms of this system in `narrative`, cites the code or IaC it rests on, and carries likelihood and impact. Set `checklistRef` when a checklist item prompted it. Fewer, specific, evidenced threats beat many vague ones.
 8. **Cloud access is read-only.** Follow `references/cloud-readonly.md`. Name the profile and account to the user before the first call. Redact secrets, env var values, tokens and connection strings to `«redacted»`, and store only the excerpt that supports the claim.
-9. **One environment per model.** Default to `prod`. If the request or repo does not make it clear, ask. Resolve per-environment IaC config for that environment (see `references/discovery.md`).
+9. **One environment per model.** Default to `prod`. If the request or repo does not make it clear, ask (after the link, step 2). Resolve per-environment IaC config for that environment (see `references/discovery.md`).
 10. **Drift.** When IaC (`file`) and the deployed state (`verified`) disagree about the same property, record both, model the deployed value, and raise the drift as a threat.
 11. **Two channels, both always valid.** The user works in the terminal and on the page, often at the same time. Until the draft is done, ask in the terminal, one question at a time (scope, sources, environment, repo paths), and never ask the user to read files you can read. During review, answer where the user asked: a terminal message in the terminal, a thread message in its thread. Do not carry one discussion on in both; mention the other channel only to point at something there. Model changes always go through the page (rule 4, step 4). Only the user resolves threads.
-12. **Always include the workspace link.** Any terminal message that points the user at the page (workspace opened, draft ready, reply or proposal posted, stage answered, final summary while the server runs) contains the full URL from `serve`, `?key=` included, written out in the message as a clickable link. Never write "on the page", "in the workspace" or "the link above" without it (the user does not see tool output): the user should never have to ask for the link. If you no longer have it, run `threatify serve <folder>` (idempotent: it prints the running server's URL). The key changes whenever the server restarts, so post the link `serve` printed last. The key goes only in terminal messages to the user, never in `progress` text, replies, model files or commits.
+12. **Always include the workspace link.** Any terminal message that points the user at the page (workspace opened, draft ready, reply or proposal posted, stage answered, final summary while the server runs) contains the full URL from `serve`, `?key=` included, written out in the message as a clickable link. Never write "on the page", "in the workspace" or "the link above" without it (the user does not see tool output or your thinking): the user should never have to ask for the link. If they ask for it anyway, or ask whether the page is open, the URL is your next output as reply text, before any other tool call, even in the middle of a task. If you no longer have it, run `threatify serve <folder>` (idempotent: it prints the running server's URL). The key changes whenever the server restarts, so post the link `serve` printed last. The key goes only in terminal messages to the user, never in `progress` text, replies, model files or commits.
 
 ## Workflow
 
@@ -52,27 +54,34 @@ Work through these in order. Stages can be revisited.
 
 ### 1. Scope
 
+Set up the model folder without asking anything and without investigating. Every question waits until the user has the link (step 2).
+
 - [ ] If the user asks to continue a model or names an existing model folder, do not run `new`: follow "Resuming a review" below.
-- [ ] Parse the request. If it is ambiguous (several candidate flows or services), ask one question.
+- [ ] Parse the request and take a slug from it as written (e.g. `orders-api`). If the request is ambiguous (several candidate flows or services), keep that question for step 2.
 - [ ] Choose the C4 level: whole system, container level; a service or component, container level with that component expanded; a flow, the elements on its path with the flow in `focus`; a function, component level around that function.
-- [ ] Choose the environment (rule 9).
-- [ ] Decide which repo hosts the models. In a multi-repo session, ask the user which one, defaulting to the current repo. Run `init` and `new` from the root of that repo (`cd` there first): they find `threatify.yaml` and `modelsDir` relative to the working directory.
-- [ ] If there is no `threatify.yaml` at the repo root, ask the user about sources (see step 3), then run `threatify init` and offer to record repos and cloud targets in it. Machine-specific repo paths belong in `threatify.local.yaml`, which `init` git-ignores. Format: `modelsDir`, `repos: [{name: org/repo, path, remote}]`, `cloud: [{environment, provider, account, region, profile}]`.
-- [ ] Run `threatify new <slug>` (slug from the request, e.g. `orders-api`). It prints an absolute path. Use that path as `<folder>` for the rest of the session, from any working directory.
+- [ ] Choose the environment (rule 9). If it is unclear, keep that question for step 2.
+- [ ] Host the models in the current repo: run `init` and `new` from its root (`cd` there first). They find `threatify.yaml` and `modelsDir` relative to the working directory. In a multi-repo session, say in the step 2 message which repo holds the model.
+- [ ] If there is no `threatify.yaml` at the repo root, run `threatify init`. Record repos and cloud targets in it once the sources are known (step 3). Machine-specific repo paths belong in `threatify.local.yaml`, which `init` git-ignores. Format: `modelsDir`, `repos: [{name: org/repo, path, remote}]`, `cloud: [{environment, provider, account, region, profile}]`.
+- [ ] Run `threatify new <slug>`. It prints an absolute path. Use that path as `<folder>` for the rest of the session, from any working directory.
 
 ### 2. Open the workspace
 
-Open the server before modelling and inform the user. Do it now, before you investigate, so the user watches the model being built instead of waiting.
+Open the page first, before any question and before you investigate, so the user watches the model being built instead of waiting.
 
 - [ ] Run `threatify serve <folder>` as its own command, not chained with other commands. It prints `{"url","port","pid"}`. The port is deterministic per folder unless you pass `--port`. It runs fine with no `model.yaml` yet.
-- [ ] **Tell the user the server is up, with the link, the moment `serve` returns.** Stop there and send the message before any other tool call: no config edits, no `progress`, no reading files first. Write the full URL, including the `?key=` part, into the message text itself as a clickable link, for example: "The threat model workspace is running at http://127.0.0.1:50226/?key=…: the diagram fills in as I work, and I'll ask for your feedback when the draft is done." Tool output is collapsed in the user's view, so "the link above" or "the local link" is not enough: the URL must be in your own words. Do not hold it back until you have run `progress` or started investigating. Keep the URL: you repeat it in every later message that points at the page (rule 12).
-- [ ] Run `threatify progress <folder> "<what you are about to do>"` (for example `"Scoping the orders flow in prod: reading infra/ first"`). This puts the page into drafting mode: it shows a live feed and blocks review until you finish the draft.
+- [ ] **Your next output is the link, written as reply text.** Write it the moment `serve` returns, before any other tool call. Do not write it in your thinking: the user never sees thinking, so a link there was never sent. Start the message with the full URL, `?key=` included, as a clickable link:
+
+  > I've opened the page here: http://127.0.0.1:50226/?key=…
+
+  Then ask your first question in the same message, in plain text: the questions kept from step 1, then sources (step 3), one at a time (rule 11). Do not use a question dialog for it, because a dialog can cover the text above it. End your turn with this message. Only if you have no question, send the message and then continue, starting with what you'll read first.
+- [ ] Keep the URL: you repeat it in every later message that points at the page (rule 12).
+- [ ] Before you start investigating, run `threatify progress <folder> "<what you are about to do>"` (for example `"Scoping the orders flow in prod: reading infra/ first"`). This puts the page into drafting mode: it shows a live feed and blocks review until you finish the draft.
 
 ### 3. Discover and draft (live)
 
 Build `model.yaml` in passes and report as you go. The page reloads on every write. Aim for an update at least every minute or two: long silent stretches are what this stage is designed to avoid.
 
-- [ ] **Establish the sources.** Ask which apply: this repo, other repos, things set up manually (no code), or a mix. Any of these is fine, and `scope.repos` may be empty for a manual model. Repos come from `threatify.yaml`, from the request, and from references you find in code (see `references/discovery.md`, "Cross-repo signals"). For a repo you don't know the path of, ask the user for its local path.
+- [ ] **Establish the sources.** Unless the step 2 message already asked, ask which apply: this repo, other repos, things set up manually (no code), or a mix. Any of these is fine, and `scope.repos` may be empty for a manual model. Repos come from `threatify.yaml`, from the request, and from references you find in code (see `references/discovery.md`, "Cross-repo signals"). For a repo you don't know the path of, ask the user for its local path.
 - [ ] **Record each repo.** For every repo you will cite: `git -C <path> rev-parse HEAD` for `commit`, `git -C <path> remote get-url origin` for `remote`, and `git -C <path> status --porcelain` for `dirty` (list the dirty files). Put them in `scope.repos` with `name: org/repo`, which is exactly the two-part `org/repo` form (GitLab subgroups such as `group/sub/repo` are not supported yet). Also record `path` for every repo: the repo root, absolute or relative to the models root. Without it, `validate` cannot verify that repo's file evidence. Add the other repos' paths to `threatify.local.yaml` too.
 - [ ] **Read the IaC first, then the application code.** Use `references/discovery.md` for where things live per stack, and to resolve the chosen environment's config. Cover boundaries (account, region, network, subnet, perimeter), elements, flows, principals (trust and permissions), auth checkpoints and notable config.
 - [ ] **Verify against the cloud** where something is not in IaC, may have drifted, or is security-relevant enough to confirm. Follow rule 8. Record `verified` and `resource` evidence, and fill `scope.cloud`.
