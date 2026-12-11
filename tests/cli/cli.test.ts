@@ -253,3 +253,83 @@ test('reply opens an item thread from a target', async () => {
   expect(b.stderr).toContain('reply on stage')
   expect((await run(dir, 'reply', f, 'th-1', '--file', md, '--final')).code).toBe(1)
 }, 60000)
+
+test('the whole review can be driven from the terminal: status, decide, triage, resolve, stage', async () => {
+  const f = await modelFolder()
+  const md = path.join(dir, 'r.md')
+  await fs.writeFile(md, 'Threats so far.')
+  const json = (s: string) => JSON.parse(s.trim().split('\n').at(-1)!)
+
+  // the user says "move on to threats" in the terminal
+  expect((await run(dir, 'stage', f, 'mitigations')).stderr).toContain('one stage at a time')
+  const toThreats = await run(dir, 'stage', f, 'threats')
+  expect(toThreats.code).toBe(0)
+  expect(json(toThreats.stdout)).toEqual({ event: 'e-1', toStage: 'threats' })
+
+  // the agent proposes a threat and finishes the sweep; reply prints the change ids to relay in the terminal
+  const changes = path.join(dir, 'c.yaml')
+  await fs.writeFile(changes, `- kind: change
+  reason: new threat
+  ops:
+    - op: add
+      entity: threat
+      value:
+        id: T9
+        title: Replay of order requests
+        targets: [orders-fn]
+        stride: [T]
+        narrative: n
+        evidence: [{ kind: asserted, by: user, reason: r }]
+        likelihood: low
+        impact: low
+        status: open
+`)
+  const posted = await run(dir, 'reply', f, 'e-1', '--file', md, '--changes', changes, '--final')
+  expect(json(posted.stdout).changes).toEqual(['ch-1'])
+
+  // status shows everything the page does, including why the stage cannot move on
+  let s = json((await run(dir, 'status', f)).stdout)
+  expect(s.stage).toBe('threats')
+  expect(s.undecided).toMatchObject([{ change: 'ch-1', target: 'stage:threats', ops: ['add threat T9'] }])
+  expect(s.next).toMatchObject({ stage: 'mitigations', ready: false })
+  expect(s.next.blockers).toEqual(['proposed threat T9 (ch-1) is undecided', 'threat T1 is open'])
+  const blocked = await run(dir, 'stage', f, 'mitigations')
+  expect(blocked.code).toBe(1)
+  expect(blocked.stderr).toContain('threat T1 is open')
+
+  // the user decides and triages in the terminal
+  expect((await run(dir, 'decide', f, 'ch-1')).stderr).toContain('exactly one of')
+  expect(json((await run(dir, 'decide', f, 'ch-1', '--accept')).stdout)).toEqual({ change: 'ch-1', decision: 'accept' })
+  expect((await run(dir, 'decide', f, 'ch-1', '--accept')).stderr).toContain('already decided')
+  const noReason = await run(dir, 'triage', f, 'T1', 'accepted')
+  expect(noReason.code).toBe(1)
+  expect(noReason.stderr).toContain('rationale-required')
+  expect((await run(dir, 'triage', f, 'T1', 'nope')).code).toBe(1)
+  expect((await run(dir, 'triage', f, 'T1', 'accepted', '--rationale', 'internal only')).code).toBe(0)
+  expect((await run(dir, 'triage', f, 'T9', 'mitigate')).code).toBe(0)
+  const model = await loadModel(f)
+  if (!model.ok) throw new Error('model')
+  expect(model.model.threats.find(t => t.id === 'T1')).toMatchObject({ status: 'accepted', rationale: 'internal only' })
+  expect(model.model.threats.find(t => t.id === 'T9')!.status).toBe('mitigate')
+  const events = (await readThreads(f)).threads.flatMap(t => t.messages).filter(m => m.author === 'event').map(m => m.text)
+  expect(events).toContain('Change accepted (in the terminal)')
+  expect(events).toContain('You marked this Accepted (in the terminal): internal only')
+
+  s = json((await run(dir, 'status', f)).stdout)
+  expect(s.next).toMatchObject({ stage: 'mitigations', ready: true, blockers: [] })
+  expect(json((await run(dir, 'stage', f, 'mitigations')).stdout)).toEqual({ event: 'e-2', toStage: 'mitigations' })
+
+  // threads: resolve and reopen; a threat thread is resolved by triage only
+  const resolved = await run(dir, 'resolve', f, 'th-1')
+  expect(json(resolved.stdout)).toEqual({ thread: 'th-1', resolved: true })
+  expect(json((await run(dir, 'resolve', f, 'th-1', '--reopen')).stdout)).toEqual({ thread: 'th-1', resolved: false })
+  const threatThread = (await readThreads(f)).threads.find(t => t.target.type === 'threat')!.id
+  expect((await run(dir, 'resolve', f, threatThread)).stderr).toContain('triaging')
+
+  // Finish warns about what is lost, like the page's confirmation; afterwards the review is read-only
+  await run(dir, 'reply', f, 'e-2', '--file', md, '--final')
+  const done = await run(dir, 'stage', f, 'done')
+  expect(done.code).toBe(0)
+  expect(done.stderr).toContain('not resolved')
+  expect((await run(dir, 'triage', f, 'T9', 'accepted', '--rationale', 'x')).stderr).toContain('the review is done')
+}, 120000)

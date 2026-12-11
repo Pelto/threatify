@@ -14,7 +14,8 @@ import { threadInModel } from '@core/review/threadModel.js'
 import { useThreads } from './useThreads.js'
 import { postStage, postTriage } from './api.js'
 import { threatHighlight, useStageView } from './useStageView.js'
-import { agentWork, awaitingEntries, reviewCounts, threatsGate } from './agentWork.js'
+import { agentWork, awaitingEntries, reviewCounts } from './agentWork.js'
+import { threatsBlockers } from '@core/review/threadModel.js'
 import { canvasTarget, canvasThreadAt, threadPins } from './pins.js'
 import { previewOf } from './proposalPreview.js'
 import { useLayout, useWorkspace, type Selection } from './useWorkspace.js'
@@ -71,6 +72,7 @@ export function App() {
   const work = agentWork(current)
   const readOnly = current.stage === 'done'
   const counts = reviewCounts(live, state.threads)
+  const blockers = live ? threatsBlockers(live, state.threads) : null
   // a finished review is read-only and a draft cannot be answered yet, so nothing awaits the user then
   const awaiting = readOnly || drafting ? [] : awaitingEntries(live, state.threads)
   const stageTarget: ThreadTarget = { type: 'stage', stage: sv.view }
@@ -114,7 +116,7 @@ export function App() {
           listeningAt={state.listeningAt}
           issues={drafting ? [] : issues /* mid-draft errors are transient; progress --done refuses a broken model */}
           view={sv.view}
-          gate={{ threatsDone: live ? threatsGate(live, state.threads) : false }}
+          gate={{ threatsDone: blockers !== null && blockers.length === 0, blockers: blockers ?? [] }}
           unresolved={counts.unresolved}
           undecided={counts.undecided}
           awaiting={awaiting}

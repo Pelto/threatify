@@ -297,7 +297,7 @@ export function pendingItems(f: ThreadsFile, opts: { newOnly?: boolean } = {}): 
           m.author === 'user'
             ? { type: 'message', id: m.id, text: m.text, explain: m.explain === true }
             : m.rejects
-              ? { type: 'rejected', id: m.id, change: m.rejects, reason: m.text.replace(/^Change rejected: /, '') }
+              ? { type: 'rejected', id: m.id, change: m.rejects, reason: m.text.replace(/^Change rejected(?: \(in the terminal\))?: /, '') }
               : { type: 'triage', id: m.id, text: m.text },
         )
         pendingIds.add(m.id)
@@ -466,7 +466,7 @@ export function reply(
   to: string,
   input: { text: string; changes?: ChangeItem[]; final?: boolean },
   now: Date = new Date(),
-): Promise<{ thread: string; message: string; warnings?: Issue[] } | { ok: false; issues: Issue[] }> {
+): Promise<{ thread: string; message: string; changes?: string[]; warnings?: Issue[] } | { ok: false; issues: Issue[] }> {
   return mutate(
     folder,
     async f => {
@@ -547,14 +547,25 @@ export function reply(
           for (const c of m.changes ?? []) if (c.stale && c.stale.pickedUpAt && !c.stale.answeredBy) c.stale.answeredBy = message.id
         }
       } else if (input.final) event!.answeredBy = message.id
+      // a proposal needs a decision, so it must not sit hidden in a thread the user resolved earlier
+      if (stamped.length && target.target.type !== 'threat') target.resolved = false
       target.messages.push(message)
-      return { thread: target.id, message: message.id, ...(issues.length ? { warnings: issues } : {}) }
+      return {
+        thread: target.id,
+        message: message.id,
+        ...(stamped.length ? { changes: stamped.map(c => c.id) } : {}),
+        ...(issues.length ? { warnings: issues } : {}),
+      }
     },
     { agent: true, write: r => !('ok' in r) },
   )
 }
 
-type ChangeDecision = { decision: 'accept' | 'reject' | 'override'; reason?: string }
+/** Where the user made a decision: on the page (default) or in the terminal, through the agent. */
+export type Via = 'page' | 'terminal'
+const viaText = (via: Via | undefined) => (via === 'terminal' ? ' (in the terminal)' : '')
+
+type ChangeDecision = { decision: 'accept' | 'reject' | 'override'; reason?: string; via?: Via }
 
 /** Records the user's decision on a proposed change; accept/override apply it to model.yaml in the same lock. */
 export function decideChange(
@@ -583,13 +594,15 @@ export function decideChange(
     }
     if (r.model !== loaded.model) await writeFileAtomic(path.join(folder, 'model.yaml'), serializeModel(r.model))
     const reason = d.reason?.trim()
+    const via = viaText(d.via)
     change.decision = { decision: d.decision, ...(reason ? { reason } : {}), at }
-    if (d.decision === 'accept') appendEvent(f, thread, 'Change accepted', at)
+    if (d.decision === 'accept') appendEvent(f, thread, `Change accepted${via}`, at)
     else if (d.decision === 'reject') {
-      if (reason) appendEvent(f, thread, `Change rejected: ${reason}`, at, true, changeId)
-      else appendEvent(f, thread, 'Change rejected', at)
+      // the agent reads the reason from this text (pendingItems strips the prefix), so `via` goes before the colon
+      if (reason) appendEvent(f, thread, `Change rejected${via}: ${reason}`, at, true, changeId)
+      else appendEvent(f, thread, `Change rejected${via}`, at)
     }
-    else if (d.decision === 'override') appendEvent(f, thread, `Override: ${d.reason!.trim()}`, at)
+    else if (d.decision === 'override') appendEvent(f, thread, `Override${via}: ${d.reason!.trim()}`, at)
     return { ok: true as const }
   })
 }
@@ -599,7 +612,7 @@ const TRIAGE_LABEL = { mitigate: 'Mitigate', accepted: 'Accepted', 'not-applicab
 /** The user triages a threat: status and rationale go to model.yaml, an event to the threat's thread. */
 export function triage(
   folder: string,
-  input: { threat: string; status: 'mitigate' | 'accepted' | 'not-applicable'; rationale?: string },
+  input: { threat: string; status: 'mitigate' | 'accepted' | 'not-applicable'; rationale?: string; via?: Via },
   now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; issues: Issue[] }> {
   const at = now.toISOString()
@@ -621,7 +634,7 @@ export function triage(
 
     const thread = findOrCreateThread(f, { type: 'threat', id: threat.id })
     const notify = currentStage(f) === 'mitigations' && (was === 'mitigate') !== (input.status === 'mitigate')
-    appendEvent(f, thread, `You marked this ${TRIAGE_LABEL[input.status]}${rationale ? `: ${rationale}` : ''}`, at, notify)
+    appendEvent(f, thread, `You marked this ${TRIAGE_LABEL[input.status]}${viaText(input.via)}${rationale ? `: ${rationale}` : ''}`, at, notify)
     return { ok: true as const }
   }, { write: r => r.ok })
 }
