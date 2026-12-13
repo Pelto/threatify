@@ -260,6 +260,12 @@ describe('Thread', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('locked'))
   })
 
+  it('a resolved thread holding an undecided change is not collapsed', () => {
+    view(thread([msg({ id: 'm-1', author: 'agent', text: 'one more threat', changes: [change()] })], { resolved: true }))
+    expect(screen.queryByText(/Resolved ·/)).toBeNull()
+    expect(screen.getByText('Accept')).toBeTruthy()
+  })
+
   it('a collapsed resolved thread still shows a pending question', () => {
     const m = { ...({ elements: [], flows: [], boundaries: [], mitigations: [] } as object), threats: [{ id: 'T1', status: 'accepted' }] } as never
     const tg: ThreadTarget = { type: 'threat', id: 'T1' }

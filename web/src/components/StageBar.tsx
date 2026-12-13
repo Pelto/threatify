@@ -30,7 +30,8 @@ export type StageBarProps = {
   issues?: Issue[]
   /** The tab being looked at; defaults to the server's stage. */
   view?: Stage
-  gate: { threatsDone: boolean }
+  /** `blockers`: why the threats stage cannot be left yet, shown next to the disabled button. */
+  gate: { threatsDone: boolean; blockers?: string[] }
   /** Open threads and undecided changes; shown on the action buttons, never blocking. */
   unresolved: number
   undecided: number
@@ -138,9 +139,12 @@ export function StageBar({ stage, status, working, queued, listeningAt, issues =
           ))}
         </nav>
         {action && (
-          <button type="button" className="primary" disabled={drafting || gated} title={gated ? 'Triage every open threat and decide proposed threats first' : undefined} onClick={() => (action.to === 'done' ? setConfirming(true) : onStage?.(action.to))}>
+          <button type="button" className="primary" disabled={drafting || gated} title={gated ? `Triage every open threat and decide proposed threats first${gate.blockers?.length ? `: ${gate.blockers.join('; ')}` : ''}` : undefined} onClick={() => (action.to === 'done' ? setConfirming(true) : onStage?.(action.to))}>
             {action.label}{counts}
           </button>
+        )}
+        {action && gated && view === 'threats' && gate.blockers && gate.blockers.length > 0 && (
+          <span className="gate-why muted" role="status">Waiting on: {gate.blockers.join('; ')}</span>
         )}
         {back && <button type="button" className="primary" disabled={drafting} onClick={() => onStage?.(back.id)}>Return to {back.label}</button>}
         {awaiting.length > 0 && <AwaitingIndicator entries={awaiting} canOpen={s => reached(s) && (s !== 'done' || stage === 'done')} onOpen={onAwaiting} />}

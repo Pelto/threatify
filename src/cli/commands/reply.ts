@@ -45,7 +45,7 @@ export function register(program: Command): void {
         }
         await touchListening(folder).catch(() => undefined) // heartbeat: the agent is working between await-review calls
         for (const i of r.warnings ?? []) console.error(`${i.level} ${i.code} ${i.path}: ${i.message}`)
-        process.stdout.write(`${JSON.stringify({ thread: r.thread, message: r.message })}\n`)
+        process.stdout.write(`${JSON.stringify({ thread: r.thread, message: r.message, ...(r.changes ? { changes: r.changes } : {}) })}\n`)
       } catch (e) {
         if (e instanceof ConflictError || e instanceof NotFoundError) return fail(e.message)
         throw e

@@ -640,7 +640,7 @@ test('reply does not warn about a decided or stale earlier proposal', async () =
   f.threads[0]!.messages.flatMap(m => m.changes ?? []).find(c => c.id === 'ch-2')!.stale = { error: 'x', at: 'now' }
   await fs.writeFile(path.join(dir, 'review/threads.json'), JSON.stringify(f))
   const r = await reply(dir, 'th-1', { text: 'b', changes: [addThreat('T9'), addThreat('T8')] })
-  expect(r).toEqual({ thread: 'th-1', message: 'm-4' })
+  expect(r).toEqual({ thread: 'th-1', message: 'm-4', changes: ['ch-3', 'ch-4'] })
 })
 
 const replyOk = async (...a: Parameters<typeof reply>) => {
@@ -718,4 +718,65 @@ test('target reply validates text and changes like a thread reply', async () => 
   expect('ok' in r).toBe(false)
   expect((await readThreads(dir)).threads[0]!.messages[0]!.changes).toHaveLength(1)
   expect(await reply(dir, 'element:orders-fn', { text: '  ' })).toMatchObject({ ok: false })
+})
+
+const threatAdd = (id: string): ChangeItem =>
+  ({
+    kind: 'change',
+    reason: `add ${id}`,
+    ops: [{
+      op: 'add',
+      entity: 'threat',
+      value: {
+        id, title: 'Replay of signed URLs', targets: ['orders-fn'], stride: ['T'], narrative: 'n',
+        evidence: [{ kind: 'asserted', by: 'user', reason: 'r' }], likelihood: 'low', impact: 'low', status: 'open',
+      },
+    }],
+  }) as ChangeItem
+
+test('a reply with changes reopens a thread the user resolved, so the proposal is not hidden', async () => {
+  await postStageEvent(dir, 'threats')
+  const first = await reply(dir, 'e-1', { text: 'first batch' })
+  if ('ok' in first) throw new Error('reply failed')
+  await setResolved(dir, first.thread, true)
+  await reply(dir, 'e-1', { text: 'a plain note' })
+  expect((await readThreads(dir)).threads[0]!.resolved).toBe(true) // text alone leaves it resolved
+  const r = await reply(dir, 'e-1', { text: 'one more', changes: [threatAdd('T90')], final: true })
+  if ('ok' in r) throw new Error(JSON.stringify(r.issues))
+  expect(r.changes).toEqual(['ch-1'])
+  expect((await readThreads(dir)).threads[0]!.resolved).toBe(false)
+})
+
+test('threatsBlockers names what holds the threats stage', async () => {
+  const { threatsBlockers } = await import('../../src/review/threadModel.js')
+  const m = await loadModel(dir)
+  if (!m.ok) throw new Error('fixture')
+  await postStageEvent(dir, 'threats')
+  expect(threatsBlockers(m.model, await readThreads(dir))).toContain('the agent has not finished proposing threats')
+  await reply(dir, 'e-1', { text: 'done', changes: [threatAdd('T90')], final: true })
+  const b = threatsBlockers(m.model, await readThreads(dir))
+  expect(b).toContain('proposed threat T90 (ch-1) is undecided')
+  expect(b.some(x => x.includes('finished'))).toBe(false)
+})
+
+test('decisions and triage made in the terminal say so; a terminal reject reason still reaches the agent', async () => {
+  await postMessage(dir, el, { text: 'q' })
+  await markPickedUp(dir, pendingItems(await readThreads(dir)))
+  const upd = (reason: string): ChangeItem => ({ kind: 'change', reason, ops: [{ op: 'update', entity: 'element', id: 'orders-fn', set: { name: reason } }] }) as ChangeItem
+  await reply(dir, 'th-1', { text: 'a', changes: [upd('x'), upd('y')] })
+  expect(await decideChange(dir, 'ch-1', { decision: 'accept', via: 'terminal' })).toEqual({ ok: true })
+  expect(await decideChange(dir, 'ch-2', { decision: 'reject', reason: 'wrong name', via: 'terminal' })).toEqual({ ok: true })
+  const f = await readThreads(dir)
+  expect(f.threads[0]!.messages.filter(m => m.author === 'event').map(m => m.text)).toEqual([
+    'Change accepted (in the terminal)',
+    'Change rejected (in the terminal): wrong name',
+  ])
+  const pending = pendingItems(f).threads[0]!.pending
+  expect(pending).toContainEqual({ type: 'rejected', id: expect.any(String), change: 'ch-2', reason: 'wrong name' })
+  const m = await loadModel(dir)
+  if (!m.ok) throw new Error('fixture')
+  const t = m.model.threats[0]!.id
+  expect(await triage(dir, { threat: t, status: 'accepted', rationale: 'low value', via: 'terminal' })).toEqual({ ok: true })
+  const tt = (await readThreads(dir)).threads.find(x => x.target.type === 'threat')!
+  expect(tt.messages.at(-1)!.text).toBe('You marked this Accepted (in the terminal): low value')
 })
